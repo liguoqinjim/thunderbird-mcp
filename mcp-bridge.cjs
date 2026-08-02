@@ -7,11 +7,12 @@
  */
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const THUNDERBIRD_HOSTS = ['127.0.0.1'];
+const THUNDERBIRD_HOSTS = [process.env.THUNDERBIRD_MCP_HOST || '127.0.0.1'];
 const REQUEST_TIMEOUT = 30000;
 const CONNECTION_RETRY_DELAY_MS = 1000;
 const CONNECTION_MAX_RETRIES = 5;
@@ -947,7 +948,8 @@ function tryRequest(hostname, postData, port, token) {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    const req = http.request({
+    const lib = process.env.THUNDERBIRD_MCP_HTTPS === '1' ? https : http;
+    const req = lib.request({
       hostname,
       port,
       path: '/',
