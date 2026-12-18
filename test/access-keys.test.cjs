@@ -80,10 +80,10 @@ async function fixture() {
   const C = (await manage('create', { id: 'C', accountKey: 'account1', toAllowlist: [alias] })).token;
   assert.ok(A && B && C);
   await manage('enable');
-  function request(token, body) {
+  function request(token, body, peerAddress) {
     return new Promise(resolve => {
       let status, output = '';
-      handler({ body, method: 'POST', getHeader: k => k === 'Authorization' ? `Bearer ${token}` : String(body.length) },
+      handler({ body, peerAddress, method: 'POST', getHeader: k => k === 'Authorization' ? `Bearer ${token}` : k === 'X-Forwarded-For' ? '192.168.1.1' : String(body.length) },
         { processAsync() {}, setStatusLine(_, code) { status = code; }, setHeader() {}, write(s) { output += s; },
           finish() { resolve({ status, json: JSON.parse(output) }); } });
     });
@@ -150,6 +150,25 @@ test('MCP: corrupt settings, legacy, disabled, expired and in-flight revoked key
   prefs.set('extensions.thunderbird-mcp.accessKeys', '{');
   assert.equal((await request(B, '{}')).status, 403);
   assert.equal((await request(runtime.authToken, '{}')).status, 403);
+});
+
+test('LAN mode checks the socket peer, not forwarded headers, and still requires a key', async () => {
+  const { runtime, request, A, manage } = await fixture();
+  runtime.listenAll = true;
+  runtime.isListenAllEnabled = () => true;
+  assert.equal((await manage('enable')).enabled, true);
+  const body = JSON.stringify({ id: 1, method: 'tools/list' });
+  for (const ip of ['127.0.0.1', '::1', '192.168.0.1', '192.168.255.254', '::ffff:192.168.1.2']) {
+    assert.equal((await request(A, body, ip)).status, 200);
+    assert.equal((await request(runtime.authToken, body, ip)).status, 403);
+  }
+  for (const ip of [undefined, '10.0.0.1', '192.169.1.2', '192.168.0.999', '203.0.113.1', '192.168.0.1.invalid']) {
+    assert.equal((await request(A, body, ip)).status, 403);
+  }
+  const { readBridgeConfig } = require('./helpers/bridge.cjs');
+  const env = { THUNDERBIRD_MCP_HOST: 'proxy.example.test', THUNDERBIRD_MCP_API_KEY: A, THUNDERBIRD_MCP_CONNECTION_FILE: '/private/connection.json' };
+  assert.throws(() => readBridgeConfig(env), /HTTPS/);
+  assert.equal(readBridgeConfig({ ...env, THUNDERBIRD_MCP_HTTPS: '1' }).host, 'proxy.example.test');
 });
 
 test('stdio bridge sends client credential to actual MCP handler, never retries legacy', async t => {

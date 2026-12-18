@@ -112,8 +112,9 @@ function readBridgeConfig(env = process.env, warn = console.error) {
   const apiKey = env.THUNDERBIRD_MCP_API_KEY;
   if (apiKey !== undefined) {
     if (!isValidAuthToken(apiKey)) throw new Error('Invalid THUNDERBIRD_MCP_API_KEY');
-    if (!connection.connectionFile?.trim() || (connection.host && connection.host !== '127.0.0.1')) {
-      throw new Error('Access keys require a pinned local THUNDERBIRD_MCP_CONNECTION_FILE');
+    if (!connection.connectionFile?.trim()) throw new Error('Access keys require THUNDERBIRD_MCP_CONNECTION_FILE');
+    if (connection.host && !isLoopbackHost(connection.host) && env.THUNDERBIRD_MCP_HTTPS !== '1') {
+      throw new Error('Remote access keys require THUNDERBIRD_MCP_HTTPS=1');
     }
     return { ...connection, apiKey };
   }

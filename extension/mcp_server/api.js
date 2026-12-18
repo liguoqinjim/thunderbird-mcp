@@ -17734,8 +17734,13 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             // END TOOL DISPATCH
 
             // BEGIN SCOPED DISPATCH
-            function authenticateKey(header) {
-              if (listenAll || !/^Bearer [0-9a-f]{64}$/.test(header) || timingSafeEqual(header, `Bearer ${authToken}`)) return null;
+            function authenticateKey(header, peer) {
+              if (listenAll && peer !== "::1") {
+                const address = peer?.replace(/^::ffff:/i, "");
+                if (!/^(?:127\.\d{1,3}|192\.168)\.\d{1,3}\.\d{1,3}$/.test(address) ||
+                    address.split(".").some(part => Number(part) > 255)) return null;
+              }
+              if (!/^Bearer [0-9a-f]{64}$/.test(header) || timingSafeEqual(header, `Bearer ${authToken}`)) return null;
               const digest = accessKeyDigest(header.slice(7));
               return readAccessKeys().find(k => timingSafeEqual(k.tokenSha256, digest) &&
                 (!k.expiresAt || Date.parse(k.expiresAt) > Date.now())) || null;
@@ -17794,7 +17799,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               let scope = null, authenticated = false;
               try {
                 if (accessKeyMode()) {
-                  scope = authenticateKey(reqToken);
+                  scope = authenticateKey(reqToken, req.peerAddress);
                   authenticated = !!scope;
                 } else {
                   authenticated = timingSafeEqual(reqToken, `Bearer ${authToken}`);
@@ -17996,7 +18001,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             let firstBoundPort = null;
             let lastBindError = null;
             const lastPort = MCP_DEFAULT_PORT + MCP_MAX_PORT_ATTEMPTS - 1;
-            const listenAll = isListenAllEnabled() && !accessKeyMode();
+            const listenAll = isListenAllEnabled();
             for (let pass = 0; pass < 2 && boundPort === null; pass++) {
               if (pass === 1) {
                 if (firstBoundPort === null) break;
@@ -18498,7 +18503,6 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             } else if (action === "revoke") {
               Services.prefs.setStringPref(KEY_LIST, JSON.stringify(keys.filter(k => k.tokenSha256 !== data.tokenSha256)));
             } else if (action === "enable" || action === "disable") {
-              if (action === "enable" && isListenAllEnabled()) return { error: "Disable Listen on all interfaces first" };
               Services.prefs.setBoolPref(KEY_MODE, action === "enable");
             } else if (action !== "list") return { error: "Unknown key action" };
             return { enabled: accessKeyMode(), keys: readAccessKeys(), token };
@@ -18517,7 +18521,6 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
 
         // BEGIN LISTEN ALL SETTER
         setListenAll: async function(listenAll) {
-          if (listenAll && accessKeyMode()) return { error: "Access keys require local listening" };
           if (typeof listenAll !== "boolean") {
             return { error: "listenAll must be a boolean" };
           }

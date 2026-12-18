@@ -1403,6 +1403,8 @@ function RequestReader(connection) {
 
   /** Metadata constructed from the incoming request for the request handler. */
   this._metadata = new Request(connection.port);
+  // The socket peer, never Host or a client-supplied forwarding header.
+  this._metadata.peerAddress = connection.transport?.host;
 
   /**
    * Used to preserve state if we run out of line data midway through a
