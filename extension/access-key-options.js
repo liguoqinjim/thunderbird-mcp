@@ -4,7 +4,8 @@
   const byId = id => document.getElementById(id);
   const form = byId("createKey");
   const { label, account, addresses, expiry, restrictTo, expire } = form.elements;
-  const dialog = byId("keyDialog");
+  const editor = byId("keyEditor");
+  const submit = form.querySelector("[type=submit]");
   const mode = byId("keyMode");
   const add = byId("addKey");
   const status = byId("keyStatus");
@@ -62,12 +63,13 @@
   async function update(action, data = {}) {
     if (busy) return;
     busy = true;
-    mode.disabled = add.disabled = form.querySelector("[type=submit]").disabled = true;
+    mode.disabled = add.disabled = submit.disabled = true;
+    if (action === "create") submit.textContent = "正在创建…";
     try {
       const { accounts } = await browser.mcpServer.getAccountAccessConfig();
       const result = await browser.mcpServer.manageAccessKeys(action, data);
       if (result.error) {
-        if (dialog.open) error.textContent = "创建失败，请检查名称是否重复、收件地址是否正确，以及邮箱是否仍获授权。";
+        if (!editor.hidden) error.textContent = "创建失败，请检查名称是否重复、收件地址是否正确，以及邮箱是否仍获授权。";
         else status.textContent = "无法更新密钥，请检查密钥配置。";
         return;
       }
@@ -79,14 +81,17 @@
         byId("newKey").hidden = false;
         byId("keyTitle").textContent = `已创建「${data.id}」`;
         field.value = result.token;
-        field.focus();
+        byId("copyStatus").textContent = "正在复制…";
+        field.focus({ preventScroll: true });
+        editor.scrollIntoView({ block: "nearest" });
         await copy();
       }
     } catch {
-      (dialog.open ? error : status).textContent = "操作未完成，请重新打开设置页检查密钥列表。";
+      (editor.hidden ? status : error).textContent = "操作未完成，请重新打开设置页检查密钥列表。";
     } finally {
       busy = false;
-      mode.disabled = add.disabled = form.querySelector("[type=submit]").disabled = false;
+      mode.disabled = add.disabled = submit.disabled = false;
+      submit.textContent = "创建并复制密钥";
     }
   }
   mode.onclick = () => {
@@ -99,17 +104,31 @@
     byId("keyScope").textContent = `只读 · ${restrictTo.checked ? "仅匹配 To 的邮件" : "所选邮箱的全部邮件"} · ${expire.checked ? "到期自动失效" : "永久有效"}`;
   }
   restrictTo.onchange = expire.onchange = showScope;
+  function setEditing(editing) {
+    byId("keyActions").hidden = editing;
+    byId("keyTable").inert = editing;
+    editor.hidden = !editing;
+    if (!editing) {
+      field.value = "";
+      add.focus();
+    }
+  }
   add.onclick = async () => {
-    await update("list");
     if (!enabled || busy) return;
-    if (account.options.length < 2) { status.textContent = "请先在下方 Account Access 选择邮箱并保存。"; return; }
     form.reset();
     showScope();
     form.hidden = false;
     byId("newKey").hidden = true;
     byId("keyTitle").textContent = "创建密钥";
     error.textContent = "";
-    dialog.showModal();
+    setEditing(true);
+    label.focus({ preventScroll: true });
+    editor.scrollIntoView({ block: "nearest" });
+    account.disabled = true;
+    await update("list");
+    account.disabled = false;
+    if (!enabled) setEditing(false);
+    else if (account.options.length < 2) error.textContent = "请先在下方 Account Access 选择邮箱并保存。";
   };
   form.onsubmit = event => {
     event.preventDefault();
@@ -125,9 +144,10 @@
     update("create", data);
   };
   byId("copyKey").onclick = copy;
-  byId("cancelKey").onclick = byId("doneKey").onclick = () => { if (!busy) dialog.close(); };
-  dialog.oncancel = event => { if (busy || field.value) event.preventDefault(); };
-  dialog.onclose = () => { field.value = ""; };
+  byId("cancelKey").onclick = byId("doneKey").onclick = () => { if (!busy) setEditing(false); };
+  form.onkeydown = event => {
+    if (event.key === "Escape" && !busy) setEditing(false);
+  };
   window.addEventListener("pagehide", () => { field.value = ""; });
   update("list");
 })();

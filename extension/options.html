@@ -175,8 +175,9 @@
     #keyPanel table { width: 100%; border-collapse: collapse; font-size: 13px; }
     #keyPanel th, #keyPanel td { padding: 9px 4px; text-align: left; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
     #keyPanel td button { background: transparent; color: #a4000f; padding: 6px; white-space: nowrap; }
-    #keyPanel dialog { width: min(410px, 80vw); border: 0; border-radius: 10px; padding: 22px; }
-    #keyPanel dialog::backdrop { background: #15141a66; }
+    #keyEditor { border: 1px solid #0060df; border-radius: 6px; padding: 12px; scroll-margin-top: 12px; }
+    #keyEditor h2 { margin: 0; }
+    #keyPanel [hidden] { display: none; }
     #keyPanel label:not([hidden]) { display: block; margin-top: 15px; }
     #keyPanel input:not([type=checkbox]), #keyPanel select { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid #9797a2; border-radius: 5px; }
     #keyPanel details { margin-top: 16px; font-size: 13px; }
@@ -245,23 +246,14 @@
 <div class="section" id="keyPanel" lang="zh-CN">
   <h2 class="bar"><span>客户端密钥管理</span><span id="keyState">加载中…</span></h2>
   <p id="keyStatus" role="status"></p>
-  <table id="keyTable" hidden>
-    <thead><tr><th>名称</th><th>授权邮箱 / 收件人</th><th>有效期</th><th>操作</th></tr></thead>
-    <tbody id="clientKeys"></tbody>
-  </table>
-  <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
-  <div class="bar save-row">
-    <button id="addKey" hidden>＋ 创建密钥</button>
+  <div id="keyActions" class="bar save-row">
+    <button id="addKey" aria-controls="keyEditor" hidden>＋ 创建密钥</button>
     <button id="keyMode" disabled>加载中…</button>
   </div>
-  <details><summary>权限与局域网说明</summary>
-    <p>仅允许搜索和读取邮件，仍受下方 Account Access 和 Tool Access 限制。撤销最后一把密钥不会恢复共享 Token。</p>
-    <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
-  </details>
-  <dialog id="keyDialog" aria-labelledby="keyTitle">
+  <section id="keyEditor" aria-labelledby="keyTitle" hidden>
     <h2 id="keyTitle">创建密钥</h2>
     <form id="createKey" autocomplete="off">
-      <label>密钥名称<input name="label" required maxlength="64" autofocus placeholder="例如：agent-01"></label>
+      <label>密钥名称<input name="label" required maxlength="64" placeholder="例如：agent-01"></label>
       <label>授权邮箱<select name="account" required><option value="">请选择邮箱</option></select></label>
       <label><input type="checkbox" name="restrictTo"> 仅允许指定收件人（To）</label>
       <div id="toFields" hidden>
@@ -279,7 +271,16 @@
       <label>密钥只显示一次，请立即保存<input readonly autocomplete="off" spellcheck="false"></label>
       <div class="bar save-row"><button class="secondary" id="copyKey">复制密钥</button><button id="doneKey">已保存，关闭</button></div>
     </div>
-  </dialog>
+  </section>
+  <table id="keyTable" hidden>
+    <thead><tr><th>名称</th><th>授权邮箱 / 收件人</th><th>有效期</th><th>操作</th></tr></thead>
+    <tbody id="clientKeys"></tbody>
+  </table>
+  <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
+  <details><summary>权限与局域网说明</summary>
+    <p>仅允许搜索和读取邮件，仍受下方 Account Access 和 Tool Access 限制。撤销最后一把密钥不会恢复共享 Token。</p>
+    <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
+  </details>
 </div>
 <div class="section">
   <h2>Account Access</h2>
