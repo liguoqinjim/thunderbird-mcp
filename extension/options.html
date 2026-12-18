@@ -228,6 +228,22 @@
 </div>
 
 <div class="section">
+  <h2>Client Access Keys</h2>
+  <p>Local only. Key mode rejects the shared token and permits only searchMessages and getMessage within Account Access and Tool Access. Revoking the last key keeps access locked.</p>
+  <button id="keyMode" disabled>Loading…</button>
+  <ul id="clientKeys"></ul>
+  <form id="createKey" hidden autocomplete="off">
+    <p><label>Key name <input name="label" required pattern="[a-zA-Z0-9_.\-]{1,64}" placeholder="orders-client"></label>
+    <label>Account <select name="account" required></select></label></p>
+    <p><label>To addresses (comma-separated; blank allows all mail in this account) <input name="addresses" placeholder="orders@example.test"></label></p>
+    <p>To is sender-controlled, not proof of delivery. Any match reveals the entire message, including other recipients.</p>
+    <label>Expires (optional, local time) <input name="expiry" type="datetime-local"></label>
+    <button>Create key</button>
+  </form>
+  <p id="keyStatus" role="status"></p>
+  <div id="newKey" hidden><label>Copy now — shown once <input readonly size="66" autocomplete="off"></label> <button>Dismiss</button></div>
+</div>
+<div class="section">
   <h2>Account Access</h2>
   <p class="mode-note">
     Select which accounts the MCP server can access. Saving a changed selection with all accounts
@@ -457,5 +473,6 @@
 
 <script src="tool-access.js"></script>
 <script src="options.js"></script>
+<script src="access-key-options.js"></script>
 </body>
 </html>

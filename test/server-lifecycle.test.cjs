@@ -320,6 +320,7 @@ function loadServerLifecycle(overrides = {}) {
       return (++state.nonce).toString(16).padStart(64, "0");
     },
     isListenAllEnabled: () => !!state.listenAll,
+    accessKeyMode: () => false,
     PREF_LISTEN_ALL: "extensions.thunderbird-mcp.listenAll",
     readConnectionInfo: () => ({ path: connectionPath, data: state.connection }),
     removeConnectionInfo() {

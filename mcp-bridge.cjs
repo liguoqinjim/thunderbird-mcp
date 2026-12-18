@@ -109,6 +109,14 @@ function readEnvFlag(env, name, warn) {
 
 function readBridgeConfig(env = process.env, warn = console.error) {
   const connection = readBridgeConnectionConfig(env);
+  const apiKey = env.THUNDERBIRD_MCP_API_KEY;
+  if (apiKey !== undefined) {
+    if (!isValidAuthToken(apiKey)) throw new Error('Invalid THUNDERBIRD_MCP_API_KEY');
+    if (!connection.connectionFile?.trim() || (connection.host && connection.host !== '127.0.0.1')) {
+      throw new Error('Access keys require a pinned local THUNDERBIRD_MCP_CONNECTION_FILE');
+    }
+    return { ...connection, apiKey };
+  }
   const inlineOnly = readEnvFlag(env, INLINE_ONLY_ENV, warn);
   const saveRoot = readSaveRoot(env);
   if (!saveRoot && env[LEGACY_SAVE_ENV]) {
@@ -1786,6 +1794,9 @@ async function handleMessage(line, config = {}, forward = forwardToThunderbird) 
       return { jsonrpc: '2.0', id: message.id, result: { prompts: [] } };
   }
 
+  if (config.apiKey && message.method === 'tools/call' && !['searchMessages', 'getMessage'].includes(message.params?.name)) {
+    return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Tool unavailable' } };
+  }
   if (message.method === 'tools/call' && message.params?.name === SAVE_MESSAGE_TOOL.name) {
     try {
       const saved = await saveMessageToDisk({
@@ -2000,7 +2011,7 @@ function isLoopbackHost(host) {
   return /^localhost\.?$/i.test(host);
 }
 
-async function forwardToThunderbird(message, { host, connectionFile, inlineOnly } = {}) {
+async function forwardToThunderbird(message, { host, connectionFile, inlineOnly, apiKey } = {}) {
   requirePinnedConnectionFile(host, connectionFile);
   const policy = getThunderbirdRequestPolicy(message);
   const discoveryOptions = { connectionFile };
@@ -2063,13 +2074,13 @@ async function forwardToThunderbird(message, { host, connectionFile, inlineOnly 
       };
     }
     try {
-      const response = await tryRequest(host, postData, connInfo.port, connInfo.token, policy);
+      const response = await tryRequest(host, postData, connInfo.port, apiKey ?? connInfo.token, policy);
       if (!isJsonRpcResponse(response, message.id)) {
         throw new Error(`The reply on port ${connInfo.port} came from something that is not Thunderbird MCP (invalid JSON-RPC response).`);
       }
       return response;
     } catch (err) {
-      if (!isRetryableConnectionError(err)) {
+      if (apiKey || !isRetryableConnectionError(err)) {
         if (host && ['ENOTFOUND', 'EAI_AGAIN'].includes(err.code)) {
           throw new Error(`DNS lookup failed for ${HOST_ENV} (${host}): ${err.message}`, { cause: err });
         }

@@ -199,6 +199,7 @@ function installMcpHandler(harness, authToken) {
   }
   Object.assign(harness.sandbox, {
     server: harness.server, authToken,
+    accessKeyMode: () => false,
     NetUtil: { readInputStreamToString: (stream, count) => stream.read(count).toString("utf8") },
   });
   vm.runInContext([

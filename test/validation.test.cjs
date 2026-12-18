@@ -1940,6 +1940,7 @@ function makeOutboundMailRuntime(options = {}) {
     },
     server: options.dispatch ? { registerPathHandler(_path, handler) { state.dispatch = handler; } } : undefined,
     authToken: 'fixture-token',
+    accessKeyMode: () => false,
     timingSafeEqual: (a, b) => a === b,
     MAX_REQUEST_BODY: 1024 * 1024,
     readRequestBody: req => req.body,

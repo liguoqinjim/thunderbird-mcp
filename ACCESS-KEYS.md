@@ -1,0 +1,39 @@
+# 单 Profile 客户端 Key（开发版）
+
+基线 `dev@51fd56298fba2e4acf0a0bffd5a5560a09fd8953`，分支 `feat/access-keys`。只在隔离测试 profile 试用。不要安装仓库自带的旧 XPI，也不要运行自动安装脚本。
+
+## 构建与设置
+
+1. 在仓库运行 `node scripts/build-xpi.cjs`，生成 `dist/thunderbird-mcp.xpi`（会覆盖仓库内的上游构建产物，不要提交）。此分支移除了上游更新 URL，避免更新后丢失分权。不要在同一个 profile 混装上游版本。
+2. 在独立测试环境的 Thunderbird 加载开发版并重启。测试实例要有独立的临时目录和连接文件，不能与运行中的生产实例共享。确认 **Listen on all interfaces** 关闭。通过 **Account Access** 保存账号上限；通过 **Tool Access** 允许 `searchMessages` 和 `getMessage`。保存后重新打开设置页。
+3. 在 **Client Access Keys** 点击 **Enable key mode**。默认未开启；开启后旧共享 token 不再有效，即使没有任何 key。禁用该模式会**恢复共享 token 和全局工具权限**，不要用它来撤销 key。
+4. 输入唯一名称（字母、数字、点、下划线、短横线，最多 64 位），选择账号，可填逗号分隔的 To 和本地到期时间。点击 **Create key**，将只显示一次的值存入客户端密钥库，再点 **Dismiss**。不要将明文写进仓库、日志、命令行或聊天。
+
+### 示例模板（全部是假数据）
+
+| 名称 | 界面选择的内部账号 | To |
+|---|---|---|
+| client-a | account1 | 留空 |
+| client-b | account2 | 留空 |
+| orders-client | account1 | orders@example.test |
+
+界面生成 32 字节随机 key；`extensions.thunderbird-mcp.accessKeys` 只存以下结构，**不是明文 key**。示例不可直接粘贴使用。撤销会删除对应记录；空数组不会关闭分权。全局禁用的账号或工具不能经 key 恢复。
+
+```json
+[{"id":"orders-client","accountKey":"account1","tokenSha256":"<SHA-256 of the 64-character token>","toAllowlist":["orders@example.test"],"expiresAt":"2030-01-01T00:00:00.000Z"}]
+```
+
+## Pi 接入与轮换
+
+1. 保留现有 MCP adapter 和 system prompt。每个客户端启动独立 stdio 进程：命令 `node`，唯一参数为本分支 `mcp-bridge.cjs` 的绝对路径。不要使用上游 npm 包。
+2. 仅向该进程注入 `THUNDERBIRD_MCP_API_KEY`（密钥库提供的 64 位小写 hex）和 `THUNDERBIRD_MCP_CONNECTION_FILE`（本实例 `<TmpD>/thunderbird-mcp/connection.json` 绝对路径，当前用户所有、权限 0600）。不设置 `THUNDERBIRD_MCP_HOST`、`THUNDERBIRD_MCP_HTTPS` 或 `THUNDERBIRD_MCP_SAVE_ROOT`。不要把所有 key 放进共享的 Pi 环境。连接文件只用于定位端口，不替换客户端 key。
+3. 重启对应 bridge，检查 `tools/list` 至多两项。用 `searchMessages({"query":"","offset":0})`，将返回的 `id` 和 `folderPath` 原样作为 `getMessage` 的 `messageId` 和 `folderPath`。若出现其他工具，停止使用并检查分权开关和 XPI。
+4. 轮换：创建同范围新名称 → 更新一个客户端的密钥并重启 → 验证新 key → 对旧名称点 **Revoke**。泄露时先撤销。旧 key 再发请求应失败；共享 token 仍应为 403。
+
+## 边界与验证
+
+- 仅搜索本地已同步的邮件头，空查询匹配全部；多词按 AND 搜索主题、发件人、To、Cc。只对授权结果排序分页（默认 25，最多 100），不同真实文件夹的副本分别返回。只读指定真实文件夹内唯一匹配的 ID，正文只返回文本。无全局正文搜索、计数、线程、批量、附件、原始 MIME 或写操作。扫描超时、同文件夹重复 ID、加密或无法核实消息边界时可能无法读取。
+- To 用 Thunderbird 地址解析器；只忽略域名大小写，支持普通点分本地部分，不折叠 `+tag` 或点。仅 Cc、Bcc、投递头或正文出现不算。任一 To 命中即允许整封邮件，其他收件人也可见。**To 可伪造，不证明实际投递**；需要投递认证时请停用 C。
+- 分权仅约束 MCP。能以同一系统用户执行 shell、读取 profile、环境或凭证的客户端需要独立 OS 权限或沙箱。不要把多个权限级别的 bridge 暴露给同一不可信 Agent。
+- 自动测试：`TMPDIR=$(mktemp -d) npm test`，`npm run lint`。`test/access-keys.test.cjs` 通过生产 HTTP handler、合成账号、Thunderbird 地址解析器和实际 bridge 子进程验证；邮件存储和平台服务使用替身。
+- 实机冒烟：macOS 15.6.1、Thunderbird 162.0，临时离线 profile、Local Folders 两封合成邮件。临时测试副本重定向连接文件到临时 profile，并注入测试邮件和设置页操作。已验证创建/撤销、旧 token 403、两工具列表、To 过滤、读取后未读。未验证真实 IMAP、生产邮箱、Pi 端到端、其他系统或版本。

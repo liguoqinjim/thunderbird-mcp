@@ -214,6 +214,15 @@
         "parameters": []
       },
       {
+        "name": "manageAccessKeys",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "action", "type": "string" },
+          { "name": "data", "type": "object", "additionalProperties": { "type": "any" } }
+        ]
+      },
+      {
         "name": "getListenAll",
         "type": "function",
         "async": true,

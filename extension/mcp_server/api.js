@@ -2580,6 +2580,47 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
     const toolAccess = toolAccessScope.ToolAccess;
     // END TOOL ACCESS IMPORT
 
+    // BEGIN ACCESS KEY POLICY
+    const KEY_MODE = "extensions.thunderbird-mcp.accessKeyMode";
+    const KEY_LIST = "extensions.thunderbird-mcp.accessKeys";
+    function accessKeyMode() {
+      // Losing the mode pref must not restore shared access while key settings remain.
+      return Services.prefs.prefHasUserValue(KEY_MODE) ? Services.prefs.getBoolPref(KEY_MODE) : Services.prefs.prefHasUserValue(KEY_LIST);
+    }
+
+    function accessKeyDigest(token) {
+      const hash = Cc["@mozilla.org/security/hash;1"].createInstance(Ci.nsICryptoHash);
+      hash.init(hash.SHA256);
+      const bytes = new TextEncoder().encode(token);
+      hash.update(bytes, bytes.length);
+      return Array.from(hash.finish(false), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+    }
+
+    function validateAccessKeys(keys) {
+      const ids = new Set(), hashes = new Set();
+      if (!Array.isArray(keys)) throw new Error("Invalid access key settings");
+      for (const key of keys) {
+        const { id, accountKey, tokenSha256, toAllowlist, expiresAt } = key;
+        if (Object.keys(key).some(k => !["id", "accountKey", "tokenSha256", "toAllowlist", "expiresAt"].includes(k)) ||
+            typeof id !== "string" || !/^[\w.-]{1,64}$/.test(id) || ids.has(id) ||
+            typeof accountKey !== "string" || !accountKey.trim() ||
+            typeof tokenSha256 !== "string" || !AUTH_TOKEN_PATTERN.test(tokenSha256) || hashes.has(tokenSha256) ||
+            (expiresAt !== undefined && (typeof expiresAt !== "string" || new Date(expiresAt).toISOString() !== expiresAt)) ||
+            (toAllowlist !== undefined && (!Array.isArray(toAllowlist) || !toAllowlist.length ||
+              toAllowlist.some(a => typeof a !== "string" || !MAILBOX_ADDRESS_PATTERN.test(a))))) {
+          throw new Error("Invalid access key settings");
+        }
+        ids.add(id);
+        hashes.add(tokenSha256);
+      }
+      return keys;
+    }
+
+    function readAccessKeys() {
+      return validateAccessKeys(JSON.parse(Services.prefs.getStringPref(KEY_LIST, "[]")));
+    }
+    // END ACCESS KEY POLICY
+
     // BEGIN UNINSTALL LISTENER REGISTRATION
     if (!this._uninstallListener) {
       try {
@@ -17692,6 +17733,50 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             // END TOOL CALL DISPATCH
             // END TOOL DISPATCH
 
+            // BEGIN SCOPED DISPATCH
+            function authenticateKey(header) {
+              if (listenAll || !/^Bearer [0-9a-f]{64}$/.test(header) || timingSafeEqual(header, `Bearer ${authToken}`)) return null;
+              const digest = accessKeyDigest(header.slice(7));
+              return readAccessKeys().find(k => timingSafeEqual(k.tokenSha256, digest) &&
+                (!k.expiresAt || Date.parse(k.expiresAt) > Date.now())) || null;
+            }
+
+            function checkScope(scope, name) {
+              if (!accessKeyMode() || !["searchMessages", "getMessage"].includes(name) ||
+                  !isToolEnabled(name) || !isAccountAllowed(scope.accountKey) ||
+                  (scope.expiresAt && Date.parse(scope.expiresAt) <= Date.now()) ||
+                  !readAccessKeys().some(key => JSON.stringify(key) === JSON.stringify(scope))) {
+                throw new Error("Access denied");
+              }
+            }
+
+            async function scopedBody(msgHdr, checkAccess, matchesTo) {
+              const raw = await readCompleteRawMessage(msgHdr, { checkAccess });
+              // Some store streams can overrun into the next mbox entry. Never return a partial or ambiguous snapshot.
+              const size = msgHdr.offlineMessageSize || msgHdr.messageSize;
+              if (raw.length !== size || /^From - /m.test(raw)) throw new Error("Invalid message boundary");
+              const headers = parseRawMimeHeaders(findRawMimeHeaderBodySplit(raw).header);
+              if (headers["message-id"]?.length !== 1 || normalizeHeaderMessageId(headers["message-id"][0]) !== msgHdr.messageId ||
+                  !matchesTo(headers.to?.length === 1 ? headers.to[0] : null)) throw new Error("Message changed");
+              checkAccess();
+              if (classifyRawMessageReadSafety(raw) !== "clear") throw new Error("Protected");
+              const part = extractBodyPartFromRawMime(raw, "text");
+              if (!part || hasInlinePgpArmor(part.text)) throw new Error("Unavailable");
+              return part.isHtml ? stripHtml(part.text) : stripInvisibleCharacters(part.text);
+            }
+
+            let scopedMail;
+            function getScopedMail() {
+              if (!scopedMail) {
+                const target = {};
+                Services.scriptloader.loadSubScript("resource://thunderbird-mcp/scoped-mail.js", target);
+                scopedMail = target.createScopedMail({ MailServices, Ci, scanFolderCooperatively, getLiveMessageHeader,
+                  isVirtualFolder, hasRecordedEncryption, getUserTags, checkScope, scopedBody, MAILBOX_ADDRESS_PATTERN });
+              }
+              return scopedMail;
+            }
+            // END SCOPED DISPATCH
+
             const server = new HttpServer();
 
             // BEGIN MCP HTTP HANDLER
@@ -17706,7 +17791,16 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               } catch {
                 // getHeader throws if header is missing in httpd.sys.mjs
               }
-              if (!timingSafeEqual(reqToken, `Bearer ${authToken}`)) {
+              let scope = null, authenticated = false;
+              try {
+                if (accessKeyMode()) {
+                  scope = authenticateKey(reqToken);
+                  authenticated = !!scope;
+                } else {
+                  authenticated = timingSafeEqual(reqToken, `Bearer ${authToken}`);
+                }
+              } catch { /* Unreadable policy denies every credential. */ }
+              if (!authenticated) {
                 res.setStatusLine("1.1", 403, "Forbidden");
                 res.setHeader("Content-Type", "application/json; charset=utf-8", false);
                 res.write(JSON.stringify({
@@ -17826,10 +17920,22 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       result = { prompts: [] };
                       break;
                     case "tools/list":
+                      if (scope) {
+                        result = { tools: isAccountAllowed(scope.accountKey)
+                          ? getScopedMail().tools.filter(tool => isToolEnabled(tool.name)) : [] };
+                        break;
+                      }
                       // Strip internal metadata (group, crud, title) — only expose MCP-spec fields
                       result = { tools: buildTools().filter(t => isToolEnabled(t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
                       break;
                     case "tools/call":
+                      if (scope) {
+                        checkScope(scope, params?.name);
+                        const value = await getScopedMail().call(scope, params.name, params.arguments);
+                        checkScope(scope, params.name);
+                        result = { content: buildToolResultContent(sanitizeToolResultText(value)) };
+                        break;
+                      }
                       if (!params?.name) {
                         throw new Error("Missing tool name");
                       }
@@ -17870,7 +17976,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   res.write(JSON.stringify({
                     jsonrpc: "2.0",
                     id: id ?? null,
-                    error: { code: -32000, message: e.toString() }
+                    error: { code: -32000, message: scope ? "Tool or message unavailable" : e.toString() }
                   }));
                 }
                 res.finish();
@@ -17890,7 +17996,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             let firstBoundPort = null;
             let lastBindError = null;
             const lastPort = MCP_DEFAULT_PORT + MCP_MAX_PORT_ATTEMPTS - 1;
-            const listenAll = isListenAllEnabled();
+            const listenAll = isListenAllEnabled() && !accessKeyMode();
             for (let pass = 0; pass < 2 && boundPort === null; pass++) {
               if (pass === 1) {
                 if (firstBoundPort === null) break;
@@ -18377,6 +18483,30 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           return { authToken: generateAuthToken() };
         },
 
+        // BEGIN ACCESS KEY ADMIN
+        manageAccessKeys: async function(action, data) {
+          try {
+            const keys = readAccessKeys();
+            let token;
+            if (action === "create") {
+              const config = await this.getAccountAccessConfig();
+              if (!config.accounts.some(a => a.id === data.accountKey && a.allowed)) return { error: "Select an allowed account" };
+              token = generateAuthToken();
+              const current = readAccessKeys();
+              current.push({ ...data, tokenSha256: accessKeyDigest(token) });
+              Services.prefs.setStringPref(KEY_LIST, JSON.stringify(validateAccessKeys(current)));
+            } else if (action === "revoke") {
+              Services.prefs.setStringPref(KEY_LIST, JSON.stringify(keys.filter(k => k.tokenSha256 !== data.tokenSha256)));
+            } else if (action === "enable" || action === "disable") {
+              if (action === "enable" && isListenAllEnabled()) return { error: "Disable Listen on all interfaces first" };
+              Services.prefs.setBoolPref(KEY_MODE, action === "enable");
+            } else if (action !== "list") return { error: "Unknown key action" };
+            return { enabled: accessKeyMode(), keys: readAccessKeys(), token };
+          } catch {
+            return { error: "Check key settings, unique name, expiry and To addresses. No legacy fallback in key mode." };
+          }
+        },
+        // END ACCESS KEY ADMIN
         getListenAll: async function() {
           let listenAll = false;
           try {
@@ -18387,6 +18517,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
 
         // BEGIN LISTEN ALL SETTER
         setListenAll: async function(listenAll) {
+          if (listenAll && accessKeyMode()) return { error: "Access keys require local listening" };
           if (typeof listenAll !== "boolean") {
             return { error: "listenAll must be a boolean" };
           }

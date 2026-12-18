@@ -1,5 +1,7 @@
 # Thunderbird MCP
 
+> **Fork development build:** see [Client Access Keys](ACCESS-KEYS.md) for per-client, read-only account and To restrictions. Build from source; the checked-in upstream XPI does not implement this feature. This fork removes the upstream update URL to avoid replacing key enforcement. The shared-token and auto-update descriptions below refer to upstream.
+
 [![CI](https://github.com/TKasperczyk/thunderbird-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/TKasperczyk/thunderbird-mcp/actions/workflows/ci.yml)
 [![Tools](https://img.shields.io/badge/49_Tools-email%2C_compose%2C_filters%2C_calendar%2C_contacts-blue.svg)](#what-you-can-do)
 [![Localhost Only](https://img.shields.io/badge/Privacy-localhost_only-green.svg)](#security)
