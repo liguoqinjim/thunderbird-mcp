@@ -93,7 +93,7 @@
       color: #5b5b66;
       min-width: 130px;
     }
-    .token-row input[type="text"] {
+    .token-row input[type="password"] {
       flex: 1 1 360px;
       min-width: 0;
       font-family: monospace;
@@ -183,6 +183,7 @@
     #keyPanel details { margin-top: 16px; font-size: 13px; }
     #globalAccess > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
     #globalAccess .section { margin-top: 12px; }
+    body:not(.sharedMode) .sharedOnly { display: none; }
     #keyPanel summary { cursor: pointer; }
     button {
       background: #0060df;
@@ -288,6 +289,9 @@
   <summary>高级设置 · 全局邮箱与工具限制</summary>
   <p class="mode-note">这里设置所有密钥的权限上限，不会为密钥新增授权。要给某把密钥选择邮箱，请在上方创建密钥。</p>
   <p class="mode-note">分权模式仅支持搜索（searchMessages）和读取（getMessage）。在下方禁用任一工具，所有密钥都将无法使用它。其他工具仅用于共享模式。</p>
+  <p class="mode-note">关闭分权会重新启用共享认证。如果旧固定 Token 已泄露，请先清除它。此操作会重启 MCP 服务，不会撤销客户端密钥。</p>
+  <button type="button" id="clearSharedToken">清除旧固定 Token</button>
+  <span id="clearSharedStatus" role="status"></span>
 </details>
 <div class="section" id="accountAccessSection">
   <h2>Account Access</h2>
@@ -304,7 +308,7 @@
   </div>
 </div>
 
-<div class="section" id="privacySection">
+<div class="section sharedOnly" id="privacySection">
   <h2>Privacy</h2>
   <p class="mode-note">
     Encrypted message bodies, attachments, and inline images are withheld from MCP clients by default.
@@ -371,11 +375,11 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section sharedOnly">
   <h2>Authentication</h2>
   <div class="token-row">
     <label for="currentAuthToken">Active token:</label>
-    <input type="text" id="currentAuthToken" readonly placeholder="Not available">
+    <input type="password" id="currentAuthToken" readonly autocomplete="off" placeholder="Not available">
     <button id="copyAuthTokenBtn" disabled>Copy</button>
     <span id="copyAuthTokenStatus" class="save-status"></span>
   </div>
@@ -396,7 +400,7 @@
   <div id="stableAuthTokenControls" hidden>
     <div class="token-row">
       <label for="stableAuthToken">Stable token:</label>
-      <input type="text" id="stableAuthToken" autocomplete="off" spellcheck="false">
+      <input type="password" id="stableAuthToken" autocomplete="off" spellcheck="false">
       <button id="generateStableAuthTokenBtn">Generate</button>
     </div>
     <div class="save-row">
@@ -408,7 +412,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section sharedOnly">
   <h2>Send Safety</h2>
   <p class="mode-note">
     This setting is enabled by default. While enabled, MCP clients requesting
@@ -467,7 +471,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section sharedOnly">
   <h2>Filter Send Actions</h2>
   <p class="mode-note">
     Disabled by default. Enabling this lets MCP clients create, change, and run
@@ -493,7 +497,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section sharedOnly">
   <h2>Contact Writes</h2>
   <p class="mode-note">
     Disabled by default. Enabling this lets MCP clients create, change, and

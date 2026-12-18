@@ -17,11 +17,13 @@
   let keys = [];
 
   function render(accounts) {
+    document.body.classList.toggle("sharedMode", !enabled);
     const advanced = byId("globalAccess");
     if (advanced.hidden === enabled) {
       const mail = byId("accountAccessSection"), tools = byId("toolAccessSection");
       advanced.open = false;
       advanced.hidden = !enabled;
+      byId("clearSharedStatus").textContent = "";
       if (enabled) advanced.append(mail, tools);
       else {
         byId("privacySection").before(mail);
@@ -115,8 +117,23 @@
       submit.textContent = "创建并复制密钥";
     }
   }
+  const clearShared = byId("clearSharedToken");
+  clearShared.onclick = async () => {
+    if (!enabled || busy || !window.confirm("确定清除旧固定 Token？MCP 服务会短暂重启，分权保持开启。")) return;
+    const notice = byId("clearSharedStatus");
+    busy = clearShared.disabled = mode.disabled = add.disabled = true;
+    notice.textContent = "正在清除…";
+    try {
+      if (!await window.saveStableAuthTokenValue("")) throw new Error();
+      notice.textContent = "已清除固定 Token，分权仍开启。";
+    } catch {
+      notice.textContent = "未确认清除成功，请保持分权开启并检查服务状态。";
+    } finally {
+      busy = clearShared.disabled = mode.disabled = add.disabled = false;
+    }
+  };
   mode.onclick = () => {
-    const warning = enabled ? "关闭分权将恢复共享 Token 及全部全局权限。确定关闭？" : "共享 Token 将立即失效。创建并配置新密钥前，客户端将无法访问。确定开启？";
+    const warning = enabled ? "关闭分权将恢复共享 Token 及全部全局权限。如旧固定 Token 已泄露，请取消并先在高级设置中清除。确定关闭？" : "共享 Token 将立即失效。创建并配置新密钥前，客户端将无法访问。确定开启？";
     if (window.confirm(warning)) update(enabled ? "disable" : "enable");
   };
   function showScope() {
