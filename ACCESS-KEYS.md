@@ -7,7 +7,9 @@
 1. 在仓库运行 `node scripts/build-xpi.cjs`，生成 `dist/thunderbird-mcp.xpi`（会覆盖仓库内的上游构建产物，不要提交）。此分支移除了上游更新 URL，避免更新后丢失分权。不要在同一个 profile 混装上游版本。
 2. 在独立测试环境的 Thunderbird 加载开发版并重启。测试实例要有独立的临时目录和连接文件，不能与运行中的生产实例共享。仅本机使用时关闭 **Listen on all interfaces**；局域网反代见下文。通过 **Account Access** 保存账号上限；通过 **Tool Access** 允许 `searchMessages` 和 `getMessage`。保存后重新打开设置页。
 3. 在 **客户端密钥管理** 点击 **开启分权模式**。开启后旧共享 token 立即失效。关闭将**恢复共享 token 和全局工具权限**，不要用它来撤销密钥。
-4. 点 **＋ 创建密钥**，输入唯一名称（英文字母、数字、点、下划线、短横线，最多 64 位），选择授权邮箱。默认读取该邮箱全部邮件、永久有效。按需勾选限制 To 或过期时间。点 **创建并复制密钥**，确认复制成功，保存到客户端密钥库，再点 **已保存，关闭**。不要将明文写进仓库、日志、命令行或聊天。
+4. 点 **＋ 创建密钥**，输入唯一名称（英文字母、数字、点、下划线、短横线，最多 64 位），勾选一个或多个授权邮箱。默认读取所选邮箱全部邮件、永久有效。可选的 To 限制对所有勾选的邮箱生效。点 **创建并复制密钥**，确认复制成功，保存到客户端密钥库，再点 **已保存，关闭**。不要将明文写进仓库、日志、命令行或聊天。
+
+旧版 `accountKey` 仍只授权原邮箱。搜索默认合并授权邮箱，统一排序分页；全局禁用某个邮箱不影响其他已授权邮箱。
 
 ### 示例模板（全部是假数据）
 
@@ -15,12 +17,12 @@
 |---|---|---|
 | client-a | account1 | 留空 |
 | client-b | account2 | 留空 |
-| orders-client | account1 | orders@example.test |
+| orders-client | account1、account2 | orders@example.test |
 
 界面生成 32 字节随机 key；`extensions.thunderbird-mcp.accessKeys` 只存以下结构，**不是明文 key**。示例不可直接粘贴使用。撤销会删除对应记录；空数组不会关闭分权。全局禁用的账号或工具不能经 key 恢复。
 
 ```json
-[{"id":"orders-client","accountKey":"account1","tokenSha256":"<SHA-256 of the 64-character token>","toAllowlist":["orders@example.test"],"expiresAt":"2030-01-01T00:00:00.000Z"}]
+[{"id":"orders-client","accountKeys":["account1","account2"],"tokenSha256":"<SHA-256 of the 64-character token>","toAllowlist":["orders@example.test"],"expiresAt":"2030-01-01T00:00:00.000Z"}]
 ```
 
 ## Pi 接入与轮换

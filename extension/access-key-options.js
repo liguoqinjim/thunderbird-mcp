@@ -3,7 +3,8 @@
 (() => {
   const byId = id => document.getElementById(id);
   const form = byId("createKey");
-  const { label, account, addresses, expiry, restrictTo, expire } = form.elements;
+  const { label, addresses, expiry, restrictTo, expire } = form.elements;
+  const account = byId("keyAccounts");
   const editor = byId("keyEditor");
   const submit = form.querySelector("[type=submit]");
   const mode = byId("keyMode");
@@ -29,12 +30,14 @@
     for (const key of keys) {
       const row = list.insertRow();
       row.insertCell().textContent = key.id;
-      const owner = accounts.find(a => a.id === key.accountKey);
       const cell = row.insertCell();
-      cell.textContent = owner?.name || key.accountKey;
+      cell.textContent = key.accountKeys.map(id => {
+        const owner = accounts.find(a => a.id === id);
+        return `${owner?.name || id}${owner?.allowed ? "" : "（不可用）"}`;
+      }).join("、");
       const scope = document.createElement("div");
       scope.className = "mode-note";
-      scope.textContent = !owner?.allowed ? "账号不可用" : key.toAllowlist ? `仅 To：${key.toAllowlist.join("、")}` : "全部邮件";
+      scope.textContent = key.toAllowlist ? `仅 To：${key.toAllowlist.join("、")}` : "全部邮件";
       cell.append(scope);
       row.insertCell().textContent = !key.expiresAt ? "永久" : Date.parse(key.expiresAt) <= Date.now() ? "已过期" : new Date(key.expiresAt).toLocaleString();
       const revoke = document.createElement("button");
@@ -44,9 +47,16 @@
       };
       row.insertCell().append(revoke);
     }
-    account.options.length = 1;
+    account.replaceChildren(account.querySelector("legend"));
     for (const a of accounts) {
-      if (a.allowed) account.add(new Option(`${a.name} (${a.id})`, a.id));
+      if (!a.allowed) continue;
+      const item = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = a.id;
+      box.onchange = showScope;
+      item.append(box, ` ${a.name} (${a.id})`);
+      account.append(item);
     }
   }
 
@@ -101,7 +111,7 @@
   function showScope() {
     byId("toFields").hidden = addresses.disabled = !restrictTo.checked;
     byId("expiryFields").hidden = expiry.disabled = !expire.checked;
-    byId("keyScope").textContent = `只读 · ${restrictTo.checked ? "仅匹配 To 的邮件" : "所选邮箱的全部邮件"} · ${expire.checked ? "到期自动失效" : "永久有效"}`;
+    byId("keyScope").textContent = `已选 ${account.querySelectorAll(":checked").length} 个邮箱 · 只读 · ${restrictTo.checked ? "所有所选邮箱均限制 To" : "全部邮件"} · ${expire.checked ? "到期自动失效" : "永久有效"}`;
   }
   restrictTo.onchange = expire.onchange = showScope;
   function setEditing(editing) {
@@ -128,14 +138,16 @@
     await update("list");
     account.disabled = false;
     if (!enabled) setEditing(false);
-    else if (account.options.length < 2) error.textContent = "请先在下方 Account Access 选择邮箱并保存。";
+    else if (!account.querySelector("input")) error.textContent = "请先在下方 Account Access 选择邮箱并保存。";
   };
   form.onsubmit = event => {
     event.preventDefault();
     const id = label.value.trim();
     if (!/^[\w.-]{1,64}$/.test(id)) { error.textContent = "名称只能使用英文字母、数字、点、下划线和短横线。"; return; }
     if (keys.some(k => k.id === id)) { error.textContent = "名称已使用，请换一个名称。"; return; }
-    const data = { id, accountKey: account.value };
+    const accountKeys = Array.from(account.querySelectorAll(":checked"), box => box.value);
+    if (!accountKeys.length) { error.textContent = "请至少勾选一个授权邮箱。"; return; }
+    const data = { id, accountKeys };
     if (restrictTo.checked) data.toAllowlist = addresses.value.split(",").map(a => a.trim());
     if (expire.checked) {
       if (!(Date.parse(expiry.value) > Date.now())) { error.textContent = "请选择未来的过期时间。"; return; }

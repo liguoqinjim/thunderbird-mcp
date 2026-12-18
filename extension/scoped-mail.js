@@ -39,12 +39,15 @@ this.createScopedMail = function({ MailServices, Ci, scanFolderCooperatively, ge
   async function call(scope, name, args = {}) {
     validate(name, args);
     const reading = name === "getMessage";
-    const check = () => checkScope(scope, name);
-    check();
+    const accounts = checkScope(scope, name);
+    function check() {
+      const live = checkScope(scope, name);
+      if (accounts.some(id => !live.includes(id))) deny();
+    }
     const allowed = scope.toAllowlist?.map(mailbox);
     function owns(folder) {
       return folder?.server && !isVirtualFolder(folder) &&
-        MailServices.accounts.findAccountForServer(folder.server)?.key === scope.accountKey;
+        accounts.includes(MailServices.accounts.findAccountForServer(folder.server)?.key);
     }
     function matchesTo(to) {
       if (!allowed) return true;
@@ -59,8 +62,6 @@ this.createScopedMail = function({ MailServices, Ci, scanFolderCooperatively, ge
       } catch { return false; }
     }
     const lookup = path => MailServices.folderLookup.getFolderForURL(path);
-    const root = args.folderPath ? lookup(args.folderPath) : MailServices.accounts.getAccount(scope.accountKey)?.incomingServer.rootFolder;
-    if (!owns(root) || (args.folderPath && root.URI !== args.folderPath)) deny();
     const scan = { deadline: Date.now() + 20000, truncated: false };
     const matches = [];
     const terms = (args.query || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -94,7 +95,17 @@ this.createScopedMail = function({ MailServices, Ci, scanFolderCooperatively, ge
         for (const child of Array.from(folder.subFolders)) await visit(child);
       }
     }
-    await visit(root);
+    if (args.folderPath) {
+      const root = lookup(args.folderPath);
+      if (!owns(root) || root.URI !== args.folderPath) deny();
+      await visit(root);
+    } else {
+      for (const id of accounts) {
+        const root = MailServices.accounts.getAccount(id)?.incomingServer.rootFolder;
+        if (!owns(root) || MailServices.accounts.findAccountForServer(root.server)?.key !== id) deny();
+        await visit(root);
+      }
+    }
     check();
     function resolve(row) {
       const folder = lookup(row.path);

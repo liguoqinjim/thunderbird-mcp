@@ -2600,10 +2600,16 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
       const ids = new Set(), hashes = new Set();
       if (!Array.isArray(keys)) throw new Error("Invalid access key settings");
       for (const key of keys) {
-        const { id, accountKey, tokenSha256, toAllowlist, expiresAt } = key;
-        if (Object.keys(key).some(k => !["id", "accountKey", "tokenSha256", "toAllowlist", "expiresAt"].includes(k)) ||
+        // Older profiles stored a single account. Never merge conflicting grants.
+        if ("accountKey" in key && !("accountKeys" in key)) {
+          key.accountKeys = [key.accountKey];
+          delete key.accountKey;
+        }
+        const { id, accountKeys, tokenSha256, toAllowlist, expiresAt } = key;
+        if (Object.keys(key).some(k => !["id", "accountKeys", "tokenSha256", "toAllowlist", "expiresAt"].includes(k)) ||
             typeof id !== "string" || !/^[\w.-]{1,64}$/.test(id) || ids.has(id) ||
-            typeof accountKey !== "string" || !accountKey.trim() ||
+            !Array.isArray(accountKeys) || !accountKeys.length || new Set(accountKeys).size !== accountKeys.length ||
+            accountKeys.some(k => typeof k !== "string" || !k.trim()) ||
             typeof tokenSha256 !== "string" || !AUTH_TOKEN_PATTERN.test(tokenSha256) || hashes.has(tokenSha256) ||
             (expiresAt !== undefined && (typeof expiresAt !== "string" || new Date(expiresAt).toISOString() !== expiresAt)) ||
             (toAllowlist !== undefined && (!Array.isArray(toAllowlist) || !toAllowlist.length ||
@@ -17747,12 +17753,14 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             function checkScope(scope, name) {
+              const accounts = scope.accountKeys.filter(isAccountAllowed);
               if (!accessKeyMode() || !["searchMessages", "getMessage"].includes(name) ||
-                  !isToolEnabled(name) || !isAccountAllowed(scope.accountKey) ||
+                  !isToolEnabled(name) || !accounts.length ||
                   (scope.expiresAt && Date.parse(scope.expiresAt) <= Date.now()) ||
                   !readAccessKeys().some(key => JSON.stringify(key) === JSON.stringify(scope))) {
                 throw new Error("Access denied");
               }
+              return accounts;
             }
 
             async function scopedBody(msgHdr, checkAccess, matchesTo) {
@@ -17926,7 +17934,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       break;
                     case "tools/list":
                       if (scope) {
-                        result = { tools: isAccountAllowed(scope.accountKey)
+                        result = { tools: scope.accountKeys.some(isAccountAllowed)
                           ? getScopedMail().tools.filter(tool => isToolEnabled(tool.name)) : [] };
                         break;
                       }
@@ -18495,7 +18503,10 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             let token;
             if (action === "create") {
               const config = await this.getAccountAccessConfig();
-              if (!config.accounts.some(a => a.id === data.accountKey && a.allowed)) return { error: "Select an allowed account" };
+              const selected = "accountKeys" in data ? data.accountKeys : [data.accountKey];
+              if (!Array.isArray(selected) || !selected.every(id => config.accounts.some(a => a.id === id && a.allowed))) {
+                return { error: "Select allowed accounts" };
+              }
               token = generateAuthToken();
               const current = readAccessKeys();
               current.push({ ...data, tokenSha256: accessKeyDigest(token) });

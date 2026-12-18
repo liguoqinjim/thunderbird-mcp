@@ -254,7 +254,7 @@
     <h2 id="keyTitle">创建密钥</h2>
     <form id="createKey" autocomplete="off">
       <label>密钥名称<input name="label" required maxlength="64" placeholder="例如：agent-01"></label>
-      <label>授权邮箱<select name="account" required><option value="">请选择邮箱</option></select></label>
+      <fieldset id="keyAccounts" style="margin: 16px 0; max-height: 12em; overflow: auto"><legend>授权邮箱（可多选）</legend></fieldset>
       <label><input type="checkbox" name="restrictTo"> 仅允许指定收件人（To）</label>
       <div id="toFields" hidden>
         <label>收件地址（多个用逗号分隔）<input name="addresses" type="email" multiple required disabled></label>

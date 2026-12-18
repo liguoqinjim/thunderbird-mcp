@@ -95,6 +95,26 @@ async function fixture() {
   return { A, B, C, a, b, add, request, manage, call, prefs, denied, runtime };
 }
 
+test('multi-account keys merge pages, enforce To on both accounts and respect global removal', async () => {
+  const { a, b, manage, call, denied, add } = await fixture();
+  for (const accountKeys of [[], ['account1', 'account1'], ['account1', 'unknown']]) {
+    assert.ok((await manage('create', { id: 'bad', accountKeys })).error);
+  }
+  const { token } = await manage('create', { id: 'both', accountKeys: ['account1', 'account2'], toAllowlist: ['orders@example.test'] });
+  add(b, 'hidden', 'someone@example.test');
+  const search = args => call(token, 'searchMessages', args);
+  const read = folder => call(token, 'getMessage', { folderPath: folder.URI, messageId: 'same' });
+  const page = await search({ maxResults: 2 });
+  assert.deepEqual(page.messages.map(m => m.id), ['multi', 'same']);
+  assert.equal(page.hasMore, true);
+  assert.deepEqual((await search({ offset: 2 })).messages.map(m => m.folderPath), [b.URI]);
+  assert.match((await read(b)).body, /account2/);
+  denied.add('account2');
+  assert.ok(!(await read(b)).body);
+  assert.match((await read(a)).body, /account1/);
+  assert.deepEqual((await search()).messages.map(m => m.folderPath), [a.URI, a.URI]);
+});
+
 test('MCP: per-request account and own To before pagination and reads', async () => {
   const { A, B, C, a, b, add, call, denied } = await fixture();
   const search = (token, args) => call(token, 'searchMessages', args);
