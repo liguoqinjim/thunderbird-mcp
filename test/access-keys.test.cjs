@@ -95,6 +95,32 @@ async function fixture() {
   return { A, B, C, a, b, add, request, manage, call, prefs, denied, runtime };
 }
 
+test('per-key edits keep the bearer but replace accounts and tools, rejecting stale and invalid grants', async () => {
+  const { A, B, a, b, call, manage, denied } = await fixture();
+  const list = async token => (await call(token)).map(t => t.name);
+  const previous = async () => JSON.stringify((await manage('list')).keys.find(k => k.id === 'A'));
+  const data = { previous: await previous(), id: 'A', accountKeys: ['account2'], tools: ['searchMessages'] };
+  const pending = call(A, 'getMessage', { folderPath: a.URI, messageId: 'same' });
+  assert.equal((await manage('edit', data)).error, undefined);
+  assert.equal((await pending).code, -32000);
+  assert.deepEqual(await list(A), ['searchMessages']);
+  assert.deepEqual(await list(B), ['searchMessages', 'getMessage']);
+  assert.deepEqual((await call(A, 'searchMessages')).messages.map(m => m.folderPath), [b.URI]);
+  assert.equal((await call(A, 'getMessage', { folderPath: b.URI, messageId: 'same' })).code, -32000);
+  assert.ok((await manage('edit', { ...data, tools: ['getMessage'] })).error);
+  data.previous = await previous();
+  for (const tools of [[], ['sendMessage'], ['getMessage', 'getMessage'], null]) {
+    assert.ok((await manage('edit', { ...data, tools })).error);
+  }
+  await manage('edit', { ...data, tools: ['getMessage'] });
+  assert.deepEqual(await list(A), ['getMessage']);
+  assert.equal((await call(A, 'searchMessages')).code, -32000);
+  assert.match((await call(A, 'getMessage', { folderPath: b.URI, messageId: 'same' })).body, /account2/);
+  denied.add('getMessage');
+  assert.deepEqual(await list(A), []);
+  assert.equal((await call(A, 'getMessage', { folderPath: b.URI, messageId: 'same' })).code, -32000);
+});
+
 test('multi-account keys merge pages, enforce To on both accounts and respect global removal', async () => {
   const { a, b, manage, call, denied, add } = await fixture();
   for (const accountKeys of [[], ['account1', 'account1'], ['account1', 'unknown']]) {

@@ -15,29 +15,23 @@
   let enabled = false;
   let busy = false;
   let keys = [];
+  let editingKey;
+  const toolBoxes = Array.from(byId("keyTools").querySelectorAll("input"));
+  const toolLabels = { searchMessages: "搜索邮件", getMessage: "读取正文" };
 
-  function render(accounts) {
+  function render(accounts, tools) {
     document.body.classList.toggle("sharedMode", !enabled);
-    const advanced = byId("globalAccess");
-    if (advanced.hidden === enabled) {
-      const mail = byId("accountAccessSection"), tools = byId("toolAccessSection");
-      advanced.open = false;
-      advanced.hidden = !enabled;
-      byId("exitKeyMode").hidden = true;
-      byId("keyActions").hidden = false;
-      if (enabled) advanced.append(mail, tools);
-      else {
-        byId("privacySection").before(mail);
-        byId("privacySection").after(tools);
-      }
-    }
+    byId("exitKeyMode").hidden = true;
+    byId("keyActions").hidden = !editor.hidden;
+    for (const box of toolBoxes) box.disabled = !tools.some(t => t.name === box.value && t.enabled);
+    byId("keyLimits").hidden = accounts.every(a => a.allowed) && toolBoxes.every(box => !box.disabled);
     byId("keyState").textContent = enabled ? "分权已开启" : "分权未开启";
     byId("keyState").classList.toggle("active", enabled);
-    status.textContent = enabled ? "仅接受有效的客户端密钥。每把密钥只能搜索和读取获授权的邮件。" : "正在使用共享 Token。开启分权后，旧 Token 将立即失效。";
+    status.textContent = enabled ? "点击「编辑权限」为每把密钥单独设置邮箱和功能。" : "正在使用共享 Token。开启分权后，旧 Token 将立即失效。";
     mode.textContent = enabled ? "关闭分权模式" : "开启分权模式";
     mode.classList.toggle("secondary", enabled);
     add.hidden = !enabled;
-    byId("keyTable").hidden = !keys.length;
+    byId("keyTable").hidden = !enabled || !keys.length;
     byId("noKeys").hidden = !enabled || keys.length > 0;
     const list = byId("clientKeys");
     list.replaceChildren();
@@ -53,21 +47,31 @@
       scope.className = "mode-note";
       scope.textContent = key.toAllowlist ? `仅 To：${key.toAllowlist.join("、")}` : "所选邮箱内不限收件人";
       cell.append(scope);
+      const permissions = row.insertCell();
+      for (const name of key.tools) {
+        const line = document.createElement("div");
+        line.textContent = toolLabels[name] + (tools.some(t => t.name === name && t.enabled) ? "" : "（已禁用）");
+        permissions.append(line);
+      }
       row.insertCell().textContent = !key.expiresAt ? "永久" : Date.parse(key.expiresAt) <= Date.now() ? "已过期" : new Date(key.expiresAt).toLocaleString();
       const revoke = document.createElement("button");
       revoke.textContent = "撤销";
       revoke.onclick = () => {
         if (window.confirm(`撤销「${key.id}」？使用它的客户端将立即失去访问权限。`)) update("revoke", { tokenSha256: key.tokenSha256 });
       };
-      row.insertCell().append(revoke);
+      const edit = document.createElement("button");
+      edit.className = "editKey";
+      edit.textContent = "编辑权限";
+      edit.onclick = () => openEditor(key);
+      row.insertCell().append(edit, revoke);
     }
     account.replaceChildren(account.querySelector("legend"));
     for (const a of accounts) {
-      if (!a.allowed) continue;
       const item = document.createElement("label");
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = a.id;
+      box.disabled = !a.allowed;
       box.onchange = showScope;
       item.append(box, ` ${a.name} (${a.id})`);
       account.append(item);
@@ -90,15 +94,20 @@
     if (action === "create") submit.textContent = "正在创建…";
     try {
       const { accounts } = await browser.mcpServer.getAccountAccessConfig();
+      const { tools } = await browser.mcpServer.getToolAccessConfig();
       const result = await browser.mcpServer.manageAccessKeys(action, data);
       if (result.error) {
-        if (!editor.hidden) error.textContent = "创建失败，请检查名称是否重复、收件地址是否正确，以及邮箱是否仍获授权。";
+        if (!editor.hidden) error.textContent = "保存失败。请检查名称和收件地址；若权限已变更，请重新打开设置页。";
         else status.textContent = "无法更新密钥，请检查密钥配置。";
         return;
       }
       enabled = result.enabled;
       keys = result.keys;
-      render(accounts);
+      render(accounts, tools);
+      if (action === "edit") {
+        setEditing(false);
+        status.textContent = `「${data.id}」权限已保存，原密钥继续有效。`;
+      }
       if (result.token) {
         form.hidden = true;
         byId("newKey").hidden = false;
@@ -113,7 +122,7 @@
       (editor.hidden ? status : error).textContent = "操作未完成，请重新打开设置页检查密钥列表。";
     } finally {
       setBusy(false);
-      submit.textContent = "创建并复制密钥";
+      submit.textContent = editingKey ? "保存权限" : "创建并复制密钥";
     }
   }
   const clearShared = byId("clearSharedToken");
@@ -166,37 +175,49 @@
       add.focus();
     }
   }
-  add.onclick = async () => {
-    if (!enabled || busy) return;
+  add.onclick = () => openEditor();
+  function openEditor(key) {
+    if (!enabled || busy || !byId("exitKeyMode").hidden) return;
+    editingKey = key;
     form.reset();
+    label.value = key?.id || "";
+    label.readOnly = !!key;
+    for (const box of account.querySelectorAll("input")) box.checked = !box.disabled && !!key?.accountKeys.includes(box.value);
+    for (const box of toolBoxes) box.checked = !box.disabled && (!key || key.tools.includes(box.value));
+    restrictTo.checked = !!key?.toAllowlist;
+    addresses.value = key?.toAllowlist?.join(",") || "";
+    expire.checked = !!key?.expiresAt;
+    if (expire.checked) {
+      const date = new Date(key.expiresAt);
+      expiry.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
+    }
+    submit.textContent = key ? "保存权限" : "创建并复制密钥";
     showScope();
     form.hidden = false;
     byId("newKey").hidden = true;
-    byId("keyTitle").textContent = "创建密钥";
+    byId("keyTitle").textContent = key ? `编辑「${key.id}」的权限` : "创建密钥";
     error.textContent = "";
     setEditing(true);
     label.focus({ preventScroll: true });
     editor.scrollIntoView({ block: "nearest" });
-    account.disabled = true;
-    await update("list");
-    account.disabled = false;
-    if (!enabled) setEditing(false);
-    else if (!account.querySelector("input")) error.textContent = "请先在「高级设置 → Account Access」选择邮箱并保存。";
-  };
+  }
   form.onsubmit = event => {
     event.preventDefault();
     const id = label.value.trim();
     if (!/^[\w.-]{1,64}$/.test(id)) { error.textContent = "名称只能使用英文字母、数字、点、下划线和短横线。"; return; }
-    if (keys.some(k => k.id === id)) { error.textContent = "名称已使用，请换一个名称。"; return; }
+    if (!editingKey && keys.some(k => k.id === id)) { error.textContent = "名称已使用，请换一个名称。"; return; }
     const accountKeys = Array.from(account.querySelectorAll(":checked"), box => box.value);
     if (!accountKeys.length) { error.textContent = "请至少勾选一个授权邮箱。"; return; }
-    const data = { id, accountKeys };
+    const tools = toolBoxes.filter(box => box.checked && !box.disabled).map(box => box.value);
+    if (!tools.length) { error.textContent = "请至少勾选一个功能。"; return; }
+    const data = { id, accountKeys, tools };
     if (restrictTo.checked) data.toAllowlist = addresses.value.split(",").map(a => a.trim());
     if (expire.checked) {
       if (!(Date.parse(expiry.value) > Date.now())) { error.textContent = "请选择未来的过期时间。"; return; }
       data.expiresAt = new Date(expiry.value).toISOString();
     }
-    update("create", data);
+    if (editingKey) data.previous = JSON.stringify(editingKey);
+    update(editingKey ? "edit" : "create", data);
   };
   byId("copyKey").onclick = copy;
   byId("cancelKey").onclick = byId("doneKey").onclick = () => { if (!busy) setEditing(false); };

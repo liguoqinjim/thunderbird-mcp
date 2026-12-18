@@ -181,8 +181,9 @@
     #keyPanel label:not([hidden]) { display: block; margin-top: 15px; }
     #keyPanel input:not([type=checkbox]), #keyPanel select { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid #9797a2; border-radius: 5px; }
     #keyPanel details { margin-top: 16px; font-size: 13px; }
-    #globalAccess > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
-    #globalAccess .section { margin-top: 12px; }
+    #keyPanel td button.editKey { color: #0060df; font-weight: 600; }
+    #keyPanel td:last-child { min-width: 6em; }
+    #keyPanel #keyTools label { margin: 6px 0; }
     body:not(.sharedMode) .sharedOnly { display: none; }
     #keyPanel summary { cursor: pointer; }
     button {
@@ -265,13 +266,18 @@
     <form id="createKey" autocomplete="off">
       <label>密钥名称<input name="label" required maxlength="64" placeholder="例如：agent-01"></label>
       <fieldset id="keyAccounts" style="margin: 16px 0; max-height: 12em; overflow: auto"><legend>授权邮箱（可多选）</legend></fieldset>
+      <fieldset id="keyTools"><legend>允许的功能（可多选）</legend>
+        <label><input type="checkbox" value="searchMessages"> 搜索邮件（主题、发件人、收件人等，不含正文）</label>
+        <label><input type="checkbox" value="getMessage"> 读取正文（需知道邮件 ID 和文件夹）</label>
+      </fieldset>
+      <p class="mode-note" id="keyLimits" hidden>灰色选项已被原有安全设置禁用，不能通过密钥开启。</p>
       <label><input type="checkbox" name="restrictTo"> 仅允许指定收件人（To）</label>
       <div id="toFields" hidden>
         <label>收件地址（多个用逗号分隔）<input name="addresses" type="email" multiple required disabled></label>
         <p class="mode-note">To 由发件人填写，不证明实际投递。任一地址匹配就能读取整封邮件和其他收件人。</p>
       </div>
       <label><input type="checkbox" name="expire"> 设置过期时间</label>
-      <label id="expiryFields" hidden>本地时间<input name="expiry" type="datetime-local" required disabled></label>
+      <label id="expiryFields" hidden>本地时间<input name="expiry" type="datetime-local" step="any" required disabled></label>
       <p id="keyScope" class="mode-note"></p>
       <p id="keyError" class="warning-note" role="alert"></p>
       <div class="bar"><button type="button" class="secondary" id="cancelKey">取消</button><button type="submit">创建并复制密钥</button></div>
@@ -283,7 +289,7 @@
     </div>
   </section>
   <table id="keyTable" hidden>
-    <thead><tr><th>名称</th><th>授权邮箱 / 收件人</th><th>有效期</th><th>操作</th></tr></thead>
+    <thead><tr><th>名称</th><th>授权邮箱 / 收件人</th><th>功能</th><th>有效期</th><th>操作</th></tr></thead>
     <tbody id="clientKeys"></tbody>
   </table>
   <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
@@ -292,12 +298,7 @@
     <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
   </details>
 </div>
-<details id="globalAccess" lang="zh-CN" hidden>
-  <summary>高级设置 · 限制所有客户端可用的邮箱和工具</summary>
-  <p class="mode-note">这里勾选的邮箱仍需单独授权给密钥。取消勾选并保存后，所有密钥都无法访问该邮箱。</p>
-  <p class="mode-note">分权模式只使用搜索（searchMessages）和读取（getMessage）。取消勾选并保存后，所有密钥都无法使用对应工具。</p>
-</details>
-<div class="section" id="accountAccessSection">
+<div class="section sharedOnly" id="accountAccessSection">
   <h2>Account Access</h2>
   <p class="mode-note">
     Select which accounts the MCP server can access. Saving a changed selection with all accounts
@@ -360,7 +361,7 @@
   </div>
 </div>
 
-<div class="section" id="toolAccessSection">
+<div class="section sharedOnly" id="toolAccessSection">
   <h2>Tool Access</h2>
   <p class="mode-note">
     Uncheck tools to disable them. Disabled tools are hidden from MCP clients and cannot be called.

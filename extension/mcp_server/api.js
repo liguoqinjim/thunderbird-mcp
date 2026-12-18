@@ -2605,8 +2605,12 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           key.accountKeys = [key.accountKey];
           delete key.accountKey;
         }
-        const { id, accountKeys, tokenSha256, toAllowlist, expiresAt } = key;
-        if (Object.keys(key).some(k => !["id", "accountKeys", "tokenSha256", "toAllowlist", "expiresAt"].includes(k)) ||
+        const supported = ["searchMessages", "getMessage"];
+        if (!("tools" in key)) key.tools = supported;
+        const { id, accountKeys, tokenSha256, toAllowlist, expiresAt, tools } = key;
+        if (Object.keys(key).some(k => !["id", "accountKeys", "tokenSha256", "toAllowlist", "expiresAt", "tools"].includes(k)) ||
+            !Array.isArray(tools) || !tools.length || new Set(tools).size !== tools.length ||
+            tools.some(name => !supported.includes(name)) ||
             typeof id !== "string" || !/^[\w.-]{1,64}$/.test(id) || ids.has(id) ||
             !Array.isArray(accountKeys) || !accountKeys.length || new Set(accountKeys).size !== accountKeys.length ||
             accountKeys.some(k => typeof k !== "string" || !k.trim()) ||
@@ -17754,7 +17758,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
 
             function checkScope(scope, name) {
               const accounts = scope.accountKeys.filter(isAccountAllowed);
-              if (!accessKeyMode() || !["searchMessages", "getMessage"].includes(name) ||
+              if (!accessKeyMode() || !scope.tools.includes(name) ||
                   !isToolEnabled(name) || !accounts.length ||
                   (scope.expiresAt && Date.parse(scope.expiresAt) <= Date.now()) ||
                   !readAccessKeys().some(key => JSON.stringify(key) === JSON.stringify(scope))) {
@@ -17935,7 +17939,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                     case "tools/list":
                       if (scope) {
                         result = { tools: scope.accountKeys.some(isAccountAllowed)
-                          ? getScopedMail().tools.filter(tool => isToolEnabled(tool.name)) : [] };
+                          ? getScopedMail().tools.filter(tool => scope.tools.includes(tool.name) && isToolEnabled(tool.name)) : [] };
                         break;
                       }
                       // Strip internal metadata (group, crud, title) — only expose MCP-spec fields
@@ -18501,15 +18505,23 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           try {
             const keys = readAccessKeys();
             let token;
-            if (action === "create") {
+            if (action === "create" || action === "edit") {
               const config = await this.getAccountAccessConfig();
               const selected = "accountKeys" in data ? data.accountKeys : [data.accountKey];
               if (!Array.isArray(selected) || !selected.every(id => config.accounts.some(a => a.id === id && a.allowed))) {
                 return { error: "Select allowed accounts" };
               }
-              token = generateAuthToken();
               const current = readAccessKeys();
-              current.push({ ...data, tokenSha256: accessKeyDigest(token) });
+              if (action === "edit") {
+                const { previous, ...changes } = data;
+                const index = current.findIndex(key => key.id === changes.id);
+                if (!accessKeyMode() || index < 0 || JSON.stringify(current[index]) !== previous ||
+                    !Array.isArray(changes.tools)) return { error: "Key changed or unavailable" };
+                current[index] = { ...changes, tokenSha256: current[index].tokenSha256 };
+              } else {
+                token = generateAuthToken();
+                current.push({ ...data, tokenSha256: accessKeyDigest(token) });
+              }
               Services.prefs.setStringPref(KEY_LIST, JSON.stringify(validateAccessKeys(current)));
             } else if (action === "revoke") {
               Services.prefs.setStringPref(KEY_LIST, JSON.stringify(keys.filter(k => k.tokenSha256 !== data.tokenSha256)));
