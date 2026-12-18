@@ -181,6 +181,8 @@
     #keyPanel label:not([hidden]) { display: block; margin-top: 15px; }
     #keyPanel input:not([type=checkbox]), #keyPanel select { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid #9797a2; border-radius: 5px; }
     #keyPanel details { margin-top: 16px; font-size: 13px; }
+    #globalAccess > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
+    #globalAccess .section { margin-top: 12px; }
     #keyPanel summary { cursor: pointer; }
     button {
       background: #0060df;
@@ -278,11 +280,16 @@
   </table>
   <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
   <details><summary>权限与局域网说明</summary>
-    <p>仅允许搜索和读取邮件，仍受下方 Account Access 和 Tool Access 限制。撤销最后一把密钥不会恢复共享 Token。</p>
+    <p>每把密钥最多只能搜索和读取邮件。高级设置中的全局限制对所有密钥生效。撤销最后一把密钥不会恢复共享 Token。</p>
     <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
   </details>
 </div>
-<div class="section">
+<details id="globalAccess" lang="zh-CN" hidden>
+  <summary>高级设置 · 全局邮箱与工具限制</summary>
+  <p class="mode-note">这里设置所有密钥的权限上限，不会为密钥新增授权。要给某把密钥选择邮箱，请在上方创建密钥。</p>
+  <p class="mode-note">分权模式仅支持搜索（searchMessages）和读取（getMessage）。在下方禁用任一工具，所有密钥都将无法使用它。其他工具仅用于共享模式。</p>
+</details>
+<div class="section" id="accountAccessSection">
   <h2>Account Access</h2>
   <p class="mode-note">
     Select which accounts the MCP server can access. Saving a changed selection with all accounts
@@ -297,7 +304,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section" id="privacySection">
   <h2>Privacy</h2>
   <p class="mode-note">
     Encrypted message bodies, attachments, and inline images are withheld from MCP clients by default.
@@ -345,7 +352,7 @@
   </div>
 </div>
 
-<div class="section">
+<div class="section" id="toolAccessSection">
   <h2>Tool Access</h2>
   <p class="mode-note">
     Uncheck tools to disable them. Disabled tools are hidden from MCP clients and cannot be called.

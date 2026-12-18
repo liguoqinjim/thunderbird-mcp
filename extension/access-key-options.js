@@ -17,6 +17,17 @@
   let keys = [];
 
   function render(accounts) {
+    const advanced = byId("globalAccess");
+    if (advanced.hidden === enabled) {
+      const mail = byId("accountAccessSection"), tools = byId("toolAccessSection");
+      advanced.open = false;
+      advanced.hidden = !enabled;
+      if (enabled) advanced.append(mail, tools);
+      else {
+        byId("privacySection").before(mail);
+        byId("privacySection").after(tools);
+      }
+    }
     byId("keyState").textContent = enabled ? "分权已开启" : "分权未开启";
     byId("keyState").classList.toggle("active", enabled);
     status.textContent = enabled ? "共享 Token 已停用。每个客户端只能搜索和读取授权邮箱。" : "正在使用共享 Token。开启分权后，旧 Token 将立即失效。";
@@ -138,7 +149,7 @@
     await update("list");
     account.disabled = false;
     if (!enabled) setEditing(false);
-    else if (!account.querySelector("input")) error.textContent = "请先在下方 Account Access 选择邮箱并保存。";
+    else if (!account.querySelector("input")) error.textContent = "请先在「高级设置 → Account Access」选择邮箱并保存。";
   };
   form.onsubmit = event => {
     event.preventDefault();
