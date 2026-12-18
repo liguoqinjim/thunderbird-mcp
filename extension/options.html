@@ -253,6 +253,13 @@
     <button id="addKey" aria-controls="keyEditor" hidden>＋ 创建密钥</button>
     <button id="keyMode" disabled>加载中…</button>
   </div>
+  <section id="exitKeyMode" hidden aria-labelledby="exitTitle">
+    <h2 id="exitTitle">确认关闭分权？</h2>
+    <p>关闭后，客户端密钥将失效，原共享认证和工具权限将恢复。若旧固定 Token 可能泄露，请先清除。清除会重启服务，不会关闭分权。</p>
+    <button type="button" id="clearSharedToken" class="secondary">清除旧固定 Token</button>
+    <span id="clearSharedStatus" role="status"></span>
+    <div class="bar save-row"><button id="cancelExit">取消，保持分权</button><button class="secondary" id="confirmExit">确认关闭分权</button></div>
+  </section>
   <section id="keyEditor" aria-labelledby="keyTitle" hidden>
     <h2 id="keyTitle">创建密钥</h2>
     <form id="createKey" autocomplete="off">
@@ -281,17 +288,14 @@
   </table>
   <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
   <details><summary>权限与局域网说明</summary>
-    <p>每把密钥最多只能搜索和读取邮件。高级设置中的全局限制对所有密钥生效。撤销最后一把密钥不会恢复共享 Token。</p>
+    <p>每把密钥只能搜索和读取获授权的邮件。撤销最后一把密钥后，所有客户端都无法访问。</p>
     <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
   </details>
 </div>
 <details id="globalAccess" lang="zh-CN" hidden>
-  <summary>高级设置 · 全局邮箱与工具限制</summary>
-  <p class="mode-note">这里设置所有密钥的权限上限，不会为密钥新增授权。要给某把密钥选择邮箱，请在上方创建密钥。</p>
-  <p class="mode-note">分权模式仅支持搜索（searchMessages）和读取（getMessage）。在下方禁用任一工具，所有密钥都将无法使用它。其他工具仅用于共享模式。</p>
-  <p class="mode-note">关闭分权会重新启用共享认证。如果旧固定 Token 已泄露，请先清除它。此操作会重启 MCP 服务，不会撤销客户端密钥。</p>
-  <button type="button" id="clearSharedToken">清除旧固定 Token</button>
-  <span id="clearSharedStatus" role="status"></span>
+  <summary>高级设置 · 限制所有客户端可用的邮箱和工具</summary>
+  <p class="mode-note">这里勾选的邮箱仍需单独授权给密钥。取消勾选并保存后，所有密钥都无法访问该邮箱。</p>
+  <p class="mode-note">分权模式只使用搜索（searchMessages）和读取（getMessage）。取消勾选并保存后，所有密钥都无法使用对应工具。</p>
 </details>
 <div class="section" id="accountAccessSection">
   <h2>Account Access</h2>

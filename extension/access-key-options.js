@@ -23,7 +23,8 @@
       const mail = byId("accountAccessSection"), tools = byId("toolAccessSection");
       advanced.open = false;
       advanced.hidden = !enabled;
-      byId("clearSharedStatus").textContent = "";
+      byId("exitKeyMode").hidden = true;
+      byId("keyActions").hidden = false;
       if (enabled) advanced.append(mail, tools);
       else {
         byId("privacySection").before(mail);
@@ -32,7 +33,7 @@
     }
     byId("keyState").textContent = enabled ? "分权已开启" : "分权未开启";
     byId("keyState").classList.toggle("active", enabled);
-    status.textContent = enabled ? "共享 Token 已停用。每个客户端只能搜索和读取授权邮箱。" : "正在使用共享 Token。开启分权后，旧 Token 将立即失效。";
+    status.textContent = enabled ? "仅接受有效的客户端密钥。每把密钥只能搜索和读取获授权的邮件。" : "正在使用共享 Token。开启分权后，旧 Token 将立即失效。";
     mode.textContent = enabled ? "关闭分权模式" : "开启分权模式";
     mode.classList.toggle("secondary", enabled);
     add.hidden = !enabled;
@@ -50,7 +51,7 @@
       }).join("、");
       const scope = document.createElement("div");
       scope.className = "mode-note";
-      scope.textContent = key.toAllowlist ? `仅 To：${key.toAllowlist.join("、")}` : "全部邮件";
+      scope.textContent = key.toAllowlist ? `仅 To：${key.toAllowlist.join("、")}` : "所选邮箱内不限收件人";
       cell.append(scope);
       row.insertCell().textContent = !key.expiresAt ? "永久" : Date.parse(key.expiresAt) <= Date.now() ? "已过期" : new Date(key.expiresAt).toLocaleString();
       const revoke = document.createElement("button");
@@ -85,8 +86,7 @@
 
   async function update(action, data = {}) {
     if (busy) return;
-    busy = true;
-    mode.disabled = add.disabled = submit.disabled = true;
+    setBusy(true);
     if (action === "create") submit.textContent = "正在创建…";
     try {
       const { accounts } = await browser.mcpServer.getAccountAccessConfig();
@@ -112,16 +112,19 @@
     } catch {
       (editor.hidden ? status : error).textContent = "操作未完成，请重新打开设置页检查密钥列表。";
     } finally {
-      busy = false;
-      mode.disabled = add.disabled = submit.disabled = false;
+      setBusy(false);
       submit.textContent = "创建并复制密钥";
     }
   }
   const clearShared = byId("clearSharedToken");
+  function setBusy(value) {
+    busy = mode.disabled = add.disabled = submit.disabled = value;
+    clearShared.disabled = byId("confirmExit").disabled = byId("cancelExit").disabled = value;
+  }
   clearShared.onclick = async () => {
     if (!enabled || busy || !window.confirm("确定清除旧固定 Token？MCP 服务会短暂重启，分权保持开启。")) return;
     const notice = byId("clearSharedStatus");
-    busy = clearShared.disabled = mode.disabled = add.disabled = true;
+    setBusy(true);
     notice.textContent = "正在清除…";
     try {
       if (!await window.saveStableAuthTokenValue("")) throw new Error();
@@ -129,12 +132,24 @@
     } catch {
       notice.textContent = "未确认清除成功，请保持分权开启并检查服务状态。";
     } finally {
-      busy = clearShared.disabled = mode.disabled = add.disabled = false;
+      setBusy(false);
     }
   };
   mode.onclick = () => {
-    const warning = enabled ? "关闭分权将恢复共享 Token 及全部全局权限。如旧固定 Token 已泄露，请取消并先在高级设置中清除。确定关闭？" : "共享 Token 将立即失效。创建并配置新密钥前，客户端将无法访问。确定开启？";
-    if (window.confirm(warning)) update(enabled ? "disable" : "enable");
+    if (!enabled) {
+      if (window.confirm("共享 Token 将立即失效。创建并配置新密钥前，客户端将无法访问。确定开启？")) update("enable");
+      return;
+    }
+    byId("clearSharedStatus").textContent = "";
+    byId("keyActions").hidden = true;
+    byId("exitKeyMode").hidden = false;
+    byId("cancelExit").focus();
+  };
+  byId("confirmExit").onclick = () => update("disable");
+  byId("cancelExit").onclick = () => {
+    byId("exitKeyMode").hidden = true;
+    byId("keyActions").hidden = false;
+    mode.focus();
   };
   function showScope() {
     byId("toFields").hidden = addresses.disabled = !restrictTo.checked;
