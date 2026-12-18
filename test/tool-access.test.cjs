@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { loadPrivacyRuntime } = require("./helpers/privacy-access.cjs");
 
 // ── Helpers that mirror production logic ──────────────────────────────
 
@@ -77,15 +78,27 @@ const ALL_TOOLS = [
   { name: "searchMessages", group: "messages", crud: "read" },
   { name: "getMessage", group: "messages", crud: "read" },
   { name: "getMessages", group: "messages", crud: "read" },
+  { name: "getMessageHeaders", group: "messages", crud: "read" },
+  { name: "batchGetMessageHeaders", group: "messages", crud: "read" },
+  { name: "searchByThread", group: "messages", crud: "read" },
+  { name: "getUnsubscribeInfo", group: "messages", crud: "read" },
+  { name: "searchAttachments", group: "messages", crud: "read" },
   { name: "getRecentMessages", group: "messages", crud: "read" },
   { name: "displayMessage", group: "messages", crud: "read" },
+  { name: "refreshFolder", group: "messages", crud: "read" },
+  { name: "repairFolder", group: "messages", crud: "update" },
   { name: "sendMail", group: "messages", crud: "create" },
   { name: "replyToMessage", group: "messages", crud: "create" },
   { name: "forwardMessage", group: "messages", crud: "create" },
   { name: "updateMessage", group: "messages", crud: "update" },
   { name: "deleteMessages", group: "messages", crud: "delete" },
   { name: "saveDraft", group: "messages", crud: "create" },
+  { name: "updateDraft", group: "messages", crud: "update" },
+  { name: "dryRunCompose", group: "messages", crud: "read" },
   { name: "createFolder", group: "folders", crud: "create" },
+  { name: "createVirtualFolder", group: "folders", crud: "create" },
+  { name: "listVirtualFolders", group: "folders", crud: "read" },
+  { name: "deleteVirtualFolder", group: "folders", crud: "delete" },
   { name: "renameFolder", group: "folders", crud: "update" },
   { name: "moveFolder", group: "folders", crud: "update" },
   { name: "deleteFolder", group: "folders", crud: "delete" },
@@ -97,6 +110,7 @@ const ALL_TOOLS = [
   { name: "updateContact", group: "contacts", crud: "update" },
   { name: "deleteContact", group: "contacts", crud: "delete" },
   { name: "listCalendars", group: "calendar", crud: "read" },
+  { name: "refreshCalendar", group: "calendar", crud: "read" },
   { name: "listEvents", group: "calendar", crud: "read" },
   { name: "listCategories", group: "calendar", crud: "read" },
   { name: "createEvent", group: "calendar", crud: "create" },
@@ -114,6 +128,21 @@ const ALL_TOOLS = [
 ];
 
 // ── Tests ─────────────────────────────────────────────────────────────
+
+describe("updateDraft tool access", () => {
+  for (const disabledTool of ["saveDraft", "updateDraft"]) {
+    it(`enforces the draft access policy when ${disabledTool} is disabled`, async () => {
+      const runtime = loadPrivacyRuntime({ initial: { PREF_DISABLED_TOOLS: JSON.stringify([disabledTool]) } });
+      const { result } = await runtime.http("tools/list");
+      assert.ok(!result.tools.some(tool => tool.name === "updateDraft"));
+      const call = await runtime.http("tools/call", { name: "updateDraft", arguments: {} });
+      assert.match(call.error.message, /Tool is disabled/);
+      const option = (await runtime.options.getToolAccessConfig()).tools.find(tool => tool.name === "updateDraft");
+      assert.equal(option.enabled, false);
+      assert.equal(option.configuredEnabled, disabledTool === "saveDraft");
+    });
+  }
+});
 
 describe("Tool access: getDisabledTools", () => {
   it("empty pref returns empty array (all enabled)", () => {
@@ -623,73 +652,7 @@ describe("Tool metadata: tools/list stripping", () => {
   });
 });
 
-describe("Tool access: tag keyword validation", () => {
-  // Mirrors production: allowlist of safe IMAP atom characters
-  const VALID_TAG = /^[a-zA-Z0-9_$.-]+$/;
-  function sanitizeTags(tags) {
-    return (tags || []).filter(t => typeof t === "string" && VALID_TAG.test(t));
-  }
-
-  it("rejects tags containing spaces", () => {
-    const result = sanitizeTags(["$label1", "$label1 \\Deleted", "clean"]);
-    assert.deepStrictEqual(result, ["$label1", "clean"]);
-  });
-
-  it("rejects tags containing tabs", () => {
-    const result = sanitizeTags(["valid", "has\ttab"]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("rejects tags containing newlines", () => {
-    const result = sanitizeTags(["valid", "has\nnewline", "has\rnewline"]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("accepts valid single-token tags", () => {
-    const result = sanitizeTags(["$label1", "$label2", "project-x", "custom_tag"]);
-    assert.deepStrictEqual(result, ["$label1", "$label2", "project-x", "custom_tag"]);
-  });
-
-  it("rejects tags with IMAP special characters", () => {
-    const specials = [
-      "tag(paren", "tag)paren", "tag{brace", "tag}brace",
-      "tag*wild", "tag%wild", "tag\\backslash", 'tag"quote',
-      "tag[bracket", "tag]bracket",
-    ];
-    const result = sanitizeTags(specials);
-    assert.deepStrictEqual(result, [], "All IMAP special chars should be rejected");
-  });
-
-  it("rejects null bytes", () => {
-    const result = sanitizeTags(["valid", "has\0null"]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("rejects zero-width spaces and other unicode whitespace", () => {
-    const result = sanitizeTags([
-      "valid",
-      "has\u200Bzwsp",     // zero-width space (not caught by \s)
-      "has\u00A0nbsp",     // non-breaking space
-      "has\uFEFFbom",      // BOM
-    ]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("rejects empty strings", () => {
-    const result = sanitizeTags(["", "valid", ""]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("rejects non-string entries", () => {
-    const result = sanitizeTags([42, null, undefined, true, "valid", {}, []]);
-    assert.deepStrictEqual(result, ["valid"]);
-  });
-
-  it("accepts tags with dots and hyphens", () => {
-    const result = sanitizeTags(["project.v2", "work-item", "$label1", "tag_name"]);
-    assert.deepStrictEqual(result, ["project.v2", "work-item", "$label1", "tag_name"]);
-  });
-});
+// Tag-key behavior is exercised through production updateMessage in update-message.test.cjs.
 
 // ── displayMessage validation tests ──────────────────────────────────
 

@@ -26,10 +26,21 @@ const generateStableAuthTokenBtn = document.getElementById("generateStableAuthTo
 const regenerateStableAuthTokenBtn = document.getElementById("regenerateStableAuthTokenBtn");
 const stableAuthTokenStatus = document.getElementById("stableAuthTokenStatus");
 
+// BEGIN OPTIONS ACCESS STATE
+const toolAccess = globalThis.ToolAccess;
+let toolChoices = new Map();
 let currentAccounts = [];
 let currentTools = [];
 let getMessagesLimitInput = null;
 let getMessagesLimitStatus = null;
+let currentAccountError = "";
+let accountAccessChanged = false;
+let currentToolError = "";
+let currentToolNote = "";
+let currentToolRevision = "";
+let currentGetMessagesLimit = "";
+let toolAccessChanged = false;
+let toolSettingsChanged = false;
 
 // CRUD labels for sub-group headers
 const CRUD_LABELS = { read: "Read", create: "Create", update: "Update", delete: "Delete" };
@@ -54,18 +65,31 @@ function validateGetMessagesLimitInput() {
   }
   return value;
 }
+// END OPTIONS ACCESS STATE
+
+// BEGIN OPTIONS SERVER STATUS
+const retryServerBtn = document.getElementById("retryServerBtn");
+const serverPortNotice = document.getElementById("serverPortNotice");
+const DEFAULT_SERVER_PORT = 8765;
 
 async function loadServerInfo() {
+  serverPortNotice.hidden = true;
+  serverPortNotice.textContent = "";
   try {
     const info = await browser.mcpServer.getServerInfo();
+    retryServerBtn.hidden = info.running || !info.lastError;
     if (info.running) {
       statusDot.className = "status-dot running";
       statusText.textContent = "Running";
       serverPort.textContent = info.port || "--";
       connFile.textContent = info.connectionFile || "--";
+      if (Number.isInteger(info.port) && info.port > 0 && info.port !== DEFAULT_SERVER_PORT) {
+        serverPortNotice.textContent = `The server is using port ${info.port} instead of ${DEFAULT_SERVER_PORT}. Direct HTTP clients must use the current port from connection.json. The stdio bridge discovers it automatically.`;
+        serverPortNotice.hidden = false;
+      }
     } else {
       statusDot.className = "status-dot stopped";
-      statusText.textContent = "Not running";
+      statusText.textContent = info.lastError ? "Failed to start: " + info.lastError : "Not running";
       serverPort.textContent = "--";
       connFile.textContent = "--";
     }
@@ -94,9 +118,28 @@ async function loadServerInfo() {
   } catch (e) {
     statusDot.className = "status-dot stopped";
     statusText.textContent = "Error: " + e.message;
+    serverPort.textContent = "--";
+    connFile.textContent = "--";
   }
 }
 
+retryServerBtn.addEventListener("click", async () => {
+  retryServerBtn.disabled = true;
+  statusText.textContent = "Starting...";
+  try {
+    const result = await browser.mcpServer.start();
+    await loadServerInfo();
+    if (result.success) await loadAuthenticationConfig();
+  } catch (e) {
+    statusDot.className = "status-dot stopped";
+    statusText.textContent = "Failed to start: " + e.message;
+  } finally {
+    retryServerBtn.disabled = false;
+  }
+});
+// END OPTIONS SERVER STATUS
+
+// BEGIN OPTIONS AUTHENTICATION
 function updateStableAuthTokenControls() {
   stableAuthTokenControls.hidden = !useStableAuthTokenCheckbox.checked;
 }
@@ -128,11 +171,15 @@ async function saveStableAuthTokenValue(value, successMessage = "Saved.") {
   const stableAuthToken = value.trim();
   setStableAuthTokenStatus("Saving...");
   const result = await browser.mcpServer.setStableAuthToken(stableAuthToken);
-  if (result.error) {
-    setStableAuthTokenStatus(result.error, true);
+  // A listener failure can change the active token display. Validation
+  // errors return before the listener is touched, so keep the edit intact.
+  if (typeof result.success === "boolean") {
+    await Promise.all([loadAuthenticationConfig({ preserveStableInput: !result.success }), loadServerInfo()]);
+  }
+  if (!result.success) {
+    setStableAuthTokenStatus(result.error || "Failed to save the stable token.", true);
     return false;
   }
-  stableAuthTokenInput.value = result.stableAuthToken || "";
   setStableAuthTokenStatus(successMessage);
   return true;
 }
@@ -161,7 +208,7 @@ async function generateAndStoreStableAuthToken(successMessage) {
   updateStableAuthTokenControls();
 }
 
-async function loadAuthenticationConfig() {
+async function loadAuthenticationConfig({ preserveStableInput = false } = {}) {
   try {
     const [current, stable] = await Promise.all([
       browser.mcpServer.getCurrentAuthToken(),
@@ -172,11 +219,15 @@ async function loadAuthenticationConfig() {
     copyAuthTokenStatus.textContent = "";
     copyAuthTokenStatus.className = "save-status";
 
-    stableAuthTokenInput.value = stable.stableAuthToken || "";
-    useStableAuthTokenCheckbox.checked = !!stableAuthTokenInput.value;
-    updateStableAuthTokenControls();
+    if (!preserveStableInput) {
+      stableAuthTokenInput.value = stable.stableAuthToken || "";
+      useStableAuthTokenCheckbox.checked = !!stableAuthTokenInput.value;
+      updateStableAuthTokenControls();
+    }
     setStableAuthTokenStatus("");
   } catch (e) {
+    currentAuthTokenInput.value = "";
+    copyAuthTokenBtn.disabled = true;
     copyAuthTokenStatus.textContent = "Error loading token: " + e.message;
     copyAuthTokenStatus.className = "save-status error";
     setStableAuthTokenStatus("Error loading setting: " + e.message, true);
@@ -230,10 +281,20 @@ regenerateStableAuthTokenBtn.addEventListener("click", async () => {
   await generateAndStoreStableAuthToken("Regenerated and saved.");
 });
 
+// END OPTIONS AUTHENTICATION
+
+// BEGIN OPTIONS ACCOUNT ACCESS
 async function loadAccountAccess() {
+  saveBtn.disabled = true;
+  accountAccessChanged = false;
   try {
     const data = await browser.mcpServer.getAccountAccessConfig();
     currentAccounts = data.accounts || [];
+    currentAccountError = data.mode === "error"
+      ? (data.error || "Invalid account access configuration.") + " Access is blocked. Select allowed accounts and save to replace this setting."
+      : "";
+    saveStatus.textContent = currentAccountError;
+    saveStatus.className = currentAccountError ? "save-status error" : "save-status";
 
     if (currentAccounts.length === 0) {
       accountList.innerHTML = "<li>No accounts found.</li>";
@@ -263,9 +324,6 @@ async function loadAccountAccess() {
       li.appendChild(label);
       accountList.appendChild(li);
     }
-
-    saveBtn.disabled = false;
-    saveStatus.textContent = "";
   } catch (e) {
     accountList.innerHTML = "";
     const li = document.createElement("li");
@@ -275,10 +333,17 @@ async function loadAccountAccess() {
 }
 
 function onAccountChange() {
-  saveStatus.textContent = "";
+  const checkboxes = accountList.querySelectorAll('input[type="checkbox"]');
+  accountAccessChanged = [...checkboxes].some(cb =>
+    cb.checked !== !!currentAccounts.find(acct => acct.id === cb.value)?.allowed
+  );
+  saveBtn.disabled = !accountAccessChanged;
+  saveStatus.textContent = currentAccountError;
+  saveStatus.className = currentAccountError ? "save-status error" : "save-status";
 }
 
 saveBtn.addEventListener("click", async () => {
+  if (!accountAccessChanged) return;
   saveBtn.disabled = true;
   saveStatus.textContent = "";
   saveStatus.className = "save-status";
@@ -292,6 +357,13 @@ saveBtn.addEventListener("click", async () => {
     } else {
       allChecked = false;
     }
+  }
+
+  if (checked.length === 0) {
+    saveStatus.textContent = "Select at least one account. The existing access setting has not changed.";
+    saveStatus.className = "save-status error";
+    saveBtn.disabled = false;
+    return;
   }
 
   // If all are checked, send empty array (= allow all)
@@ -311,14 +383,27 @@ saveBtn.addEventListener("click", async () => {
     saveStatus.textContent = "Error: " + e.message;
     saveStatus.className = "save-status error";
   }
-  saveBtn.disabled = false;
+  saveBtn.disabled = !accountAccessChanged;
 });
+// END OPTIONS ACCOUNT ACCESS
 
+// BEGIN OPTIONS TOOL ACCESS
 async function loadToolAccess() {
+  saveToolsBtn.disabled = true;
+  toolAccessChanged = false;
+  toolSettingsChanged = false;
   try {
     const data = await browser.mcpServer.getToolAccessConfig();
+    currentToolRevision = data.revision;
     currentTools = data.tools || [];
+    toolChoices = new Map(currentTools.map(tool => [tool.name, tool.configuredEnabled ?? tool.enabled]));
     const groupLabels = data.groups || {};
+    currentToolError = data.mode === "error"
+      ? (data.error || "Invalid tool access configuration.") + " Optional tools are blocked. Change tool access and save to replace this setting."
+      : "";
+    currentToolNote = data.note || "";
+    saveToolsStatus.textContent = currentToolError || currentToolNote;
+    saveToolsStatus.className = currentToolError ? "save-status error" : "save-status";
 
     if (currentTools.length === 0) {
       toolList.innerHTML = "<li>No tools found.</li>";
@@ -370,7 +455,9 @@ async function loadToolAccess() {
         checkbox.disabled = true;
       }
       checkbox.addEventListener("change", () => {
-        saveToolsStatus.textContent = "";
+        if (checkbox.disabled) return;
+        toolChoices.set(tool.name, checkbox.checked);
+        updateToolDependencyStates();
         if (tool.name === "getMessages" && getMessagesLimitInput) {
           getMessagesLimitInput.disabled = !checkbox.checked;
           if (checkbox.checked) {
@@ -380,6 +467,7 @@ async function loadToolAccess() {
             if (getMessagesLimitStatus) getMessagesLimitStatus.textContent = "";
           }
         }
+        onToolChange();
       });
 
       const label = document.createElement("label");
@@ -392,6 +480,13 @@ async function loadToolAccess() {
         label.appendChild(lockSpan);
       }
 
+      const dependencies = toolAccess.dependencies[tool.name] || [];
+      if (dependencies.length) {
+        const note = document.createElement("span");
+        note.className = "account-type";
+        note.textContent = "requires " + dependencies.join(", ");
+        label.appendChild(note);
+      }
       li.appendChild(checkbox);
       li.appendChild(label);
       if (tool.name === "getMessages") {
@@ -409,10 +504,11 @@ async function loadToolAccess() {
         getMessagesLimitInput.dataset.min = String(tool.getMessagesLimitMin || data.getMessagesLimitMin || 1);
         getMessagesLimitInput.dataset.max = String(tool.getMessagesLimitMax || data.getMessagesLimitMax || 20);
         getMessagesLimitInput.value = String(tool.getMessagesLimit || data.getMessagesLimit || 10);
+        currentGetMessagesLimit = getMessagesLimitInput.value;
         getMessagesLimitInput.disabled = !checkbox.checked;
         getMessagesLimitInput.addEventListener("input", () => {
-          saveToolsStatus.textContent = "";
           validateGetMessagesLimitInput();
+          onToolChange();
         });
 
         const rangeNote = document.createElement("span");
@@ -430,9 +526,7 @@ async function loadToolAccess() {
       }
       toolList.appendChild(li);
     }
-
-    saveToolsBtn.disabled = false;
-    saveToolsStatus.textContent = "";
+    updateToolDependencyStates();
   } catch (e) {
     toolList.innerHTML = "";
     const li = document.createElement("li");
@@ -441,18 +535,38 @@ async function loadToolAccess() {
   }
 }
 
+// Keep own choices independent of effective availability. A parent toggle must
+// never rewrite the child's deny-list entry, including an explicitly off child.
+function getConfiguredDisabledTools() {
+  return currentTools.filter(tool => !tool.undisableable && !toolChoices.get(tool.name)).map(tool => tool.name);
+}
+
+function updateToolDependencyStates() {
+  const disabled = getConfiguredDisabledTools();
+  const required = new Set(currentTools.filter(tool => tool.undisableable).map(tool => tool.name));
+  for (const cb of toolList.querySelectorAll('input[type="checkbox"]')) {
+    cb.checked = toolAccess.isEnabled(cb.value, disabled, required);
+    cb.disabled = required.has(cb.value) || !toolAccess.isEnabled(cb.value, disabled.filter(name => name !== cb.value), required);
+  }
+}
+
+function onToolChange() {
+  toolAccessChanged = currentTools.some(tool => !tool.undisableable &&
+    toolChoices.get(tool.name) !== (tool.configuredEnabled ?? tool.enabled));
+  const limitChanged = getMessagesLimitInput && getMessagesLimitInput.value !== currentGetMessagesLimit;
+  toolSettingsChanged = toolAccessChanged || (!currentToolError && !!limitChanged);
+  saveToolsBtn.disabled = !toolSettingsChanged;
+  saveToolsStatus.textContent = currentToolError || currentToolNote;
+  saveToolsStatus.className = currentToolError ? "save-status error" : "save-status";
+}
+
 saveToolsBtn.addEventListener("click", async () => {
+  if (!toolSettingsChanged || (currentToolError && !toolAccessChanged)) return;
   saveToolsBtn.disabled = true;
   saveToolsStatus.textContent = "";
   saveToolsStatus.className = "save-status";
 
-  const checkboxes = toolList.querySelectorAll('input[type="checkbox"]');
-  const disabled = [];
-  for (const cb of checkboxes) {
-    if (!cb.checked && !cb.disabled) {
-      disabled.push(cb.value);
-    }
-  }
+  const disabled = getConfiguredDisabledTools();
   let getMessagesLimit;
   if (getMessagesLimitInput) {
     getMessagesLimit = validateGetMessagesLimitInput();
@@ -465,7 +579,7 @@ saveToolsBtn.addEventListener("click", async () => {
   }
 
   try {
-    const result = await browser.mcpServer.setToolAccess(disabled, getMessagesLimit);
+    const result = await browser.mcpServer.setToolAccess(disabled, getMessagesLimit, currentToolRevision);
     if (result.error) {
       saveToolsStatus.textContent = result.error;
       saveToolsStatus.className = "save-status error";
@@ -477,8 +591,9 @@ saveToolsBtn.addEventListener("click", async () => {
     saveToolsStatus.textContent = "Error: " + e.message;
     saveToolsStatus.className = "save-status error";
   }
-  saveToolsBtn.disabled = false;
+  saveToolsBtn.disabled = !toolSettingsChanged;
 });
+// END OPTIONS TOOL ACCESS
 
 const blockSkipReviewCheckbox = document.getElementById("blockSkipReview");
 const saveSkipReviewBtn = document.getElementById("saveSkipReviewBtn");
@@ -515,11 +630,130 @@ saveSkipReviewBtn.addEventListener("click", async () => {
   saveSkipReviewBtn.disabled = false;
 });
 
+// BEGIN OPTIONS OPT-IN PREFERENCE
+function bindOptInPreference({ key, buttonId, statusId, read, write }) {
+  const checkbox = document.getElementById(key);
+  const button = document.getElementById(buttonId);
+  const status = document.getElementById(statusId);
+  const statusClass = "save-status";
+  const errorClass = "save-status error";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.textContent = "Saving...";
+    status.className = statusClass;
+    try {
+      const { error } = await write(checkbox.checked);
+      status.textContent = error || "Saved.";
+      if (error) status.className = errorClass;
+    } catch (e) {
+      status.textContent = "Error: " + e.message;
+      status.className = errorClass;
+    }
+    button.disabled = false;
+  });
+  return async () => {
+    checkbox.checked = false;
+    checkbox.disabled = true;
+    button.disabled = true;
+    try {
+      const settings = await read();
+      if (settings.error) throw new Error(settings.error);
+      checkbox.checked = settings[key] === true;
+      checkbox.disabled = false;
+      button.disabled = false;
+      status.textContent = "";
+      status.className = statusClass;
+    } catch (e) {
+      status.textContent = "Error loading setting: " + e.message;
+      status.className = errorClass;
+    }
+  };
+}
+// END OPTIONS OPT-IN PREFERENCE
+
+// BEGIN OPTIONS ATTENDEE-FREE EVENTS
+const loadAttendeeFreeEventsPref = bindOptInPreference({
+  key: "allowSkipReviewAttendeeFreeEvents",
+  buttonId: "saveAttendeeFreeEventsBtn",
+  statusId: "saveAttendeeFreeEventsStatus",
+  read: () => browser.mcpServer.getAllowSkipReviewAttendeeFreeEvents(),
+  write: value => browser.mcpServer.setAllowSkipReviewAttendeeFreeEvents(value),
+});
+// END OPTIONS ATTENDEE-FREE EVENTS
+
+const loadFilterSendActionsPref = bindOptInPreference({
+  key: "allowFilterSendActions",
+  buttonId: "saveFilterSendActionsBtn",
+  statusId: "saveFilterSendActionsStatus",
+  read: () => browser.mcpServer.getAllowFilterSendActions(),
+  write: value => browser.mcpServer.setAllowFilterSendActions(value),
+});
+
+// BEGIN OPTIONS CONTACT WRITES
+const loadContactWritesPref = bindOptInPreference({
+  key: "allowContactWrites",
+  buttonId: "saveContactWritesBtn",
+  statusId: "saveContactWritesStatus",
+  read: () => browser.mcpServer.getAllowContactWrites(),
+  write: value => browser.mcpServer.setAllowContactWrites(value),
+});
+// END OPTIONS CONTACT WRITES
+// BEGIN OPTIONS PRIVACY SETTINGS
+const allowEncryptedMessagesCheckbox = document.getElementById("allowEncryptedMessages");
+const allowAllCalendarsCheckbox = document.getElementById("allowAllCalendars");
+const allowAllAddressBooksCheckbox = document.getElementById("allowAllAddressBooks");
+const savePrivacyBtn = document.getElementById("savePrivacyBtn");
+const savePrivacyStatus = document.getElementById("savePrivacyStatus");
+
+async function loadPrivacySettings() {
+  try {
+    const settings = await browser.mcpServer.getPrivacySettings();
+    if (settings.error) throw new Error(settings.error);
+    allowEncryptedMessagesCheckbox.checked = settings.allowEncryptedMessages === true;
+    allowAllCalendarsCheckbox.checked = settings.allowAllCalendars === true;
+    allowAllAddressBooksCheckbox.checked = settings.allowAllAddressBooks === true;
+    savePrivacyBtn.disabled = false;
+    savePrivacyStatus.textContent = "";
+    savePrivacyStatus.className = "save-status";
+  } catch (e) {
+    savePrivacyStatus.textContent = "Error loading settings: " + e.message;
+    savePrivacyStatus.className = "save-status error";
+  }
+}
+
+savePrivacyBtn.addEventListener("click", async () => {
+  savePrivacyBtn.disabled = true;
+  savePrivacyStatus.textContent = "Saving...";
+  savePrivacyStatus.className = "save-status";
+  try {
+    const result = await browser.mcpServer.setPrivacySettings(
+      allowEncryptedMessagesCheckbox.checked,
+      allowAllCalendarsCheckbox.checked,
+      allowAllAddressBooksCheckbox.checked
+    );
+    if (result.error) {
+      savePrivacyStatus.textContent = result.error;
+      savePrivacyStatus.className = "save-status error";
+    } else {
+      savePrivacyStatus.textContent = "Saved.";
+    }
+  } catch (e) {
+    savePrivacyStatus.textContent = "Error: " + e.message;
+    savePrivacyStatus.className = "save-status error";
+  }
+  savePrivacyBtn.disabled = false;
+});
+// END OPTIONS PRIVACY SETTINGS
+
 loadServerInfo().catch(e => console.error("thunderbird-mcp options:", "loadServerInfo failed:", e));
 loadAuthenticationConfig().catch(e => console.error("thunderbird-mcp options:", "loadAuthenticationConfig failed:", e));
 loadAccountAccess().catch(e => console.error("thunderbird-mcp options:", "loadAccountAccess failed:", e));
 loadToolAccess().catch(e => console.error("thunderbird-mcp options:", "loadToolAccess failed:", e));
 loadSkipReviewPref().catch(e => console.error("thunderbird-mcp options:", "loadSkipReviewPref failed:", e));
+loadAttendeeFreeEventsPref().catch(e => console.error("thunderbird-mcp options:", "loadAttendeeFreeEventsPref failed:", e));
+loadFilterSendActionsPref().catch(e => console.error("thunderbird-mcp options:", "loadFilterSendActionsPref failed:", e));
+loadContactWritesPref().catch(e => console.error("thunderbird-mcp options:", "loadContactWritesPref failed:", e));
+loadPrivacySettings().catch(e => console.error("thunderbird-mcp options:", "loadPrivacySettings failed:", e));
 
 const listenAllCheckbox = document.getElementById("listenAll");
 const listenAllWarning = document.getElementById("listenAllWarning");
@@ -543,6 +777,7 @@ listenAllCheckbox.addEventListener("change", () => {
   listenAllWarning.style.display = listenAllCheckbox.checked ? "block" : "none";
 });
 
+// BEGIN OPTIONS LISTEN ALL SAVE
 saveListenAllBtn.addEventListener("click", async () => {
   saveListenAllBtn.disabled = true;
   saveListenAllStatus.textContent = "Saving...";
@@ -554,13 +789,14 @@ saveListenAllBtn.addEventListener("click", async () => {
       saveListenAllStatus.className = "save-status error";
     } else {
       saveListenAllStatus.textContent = "Saved.";
-      await loadServerInfo();
     }
   } catch (e) {
     saveListenAllStatus.textContent = "Error: " + e.message;
     saveListenAllStatus.className = "save-status error";
   }
+  await loadServerInfo();
   saveListenAllBtn.disabled = false;
 });
+// END OPTIONS LISTEN ALL SAVE
 
 loadListenAllPref();
