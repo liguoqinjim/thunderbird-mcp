@@ -166,6 +166,21 @@
       gap: 12px;
       margin-top: 12px;
     }
+    #keyPanel .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    #keyPanel .bar > :first-child { margin-right: auto; }
+    #keyPanel .secondary { color: #42414d; background: #ededf0; }
+    #keyPanel .secondary:hover { background: #dddde3; }
+    #keyState { padding: 3px 10px; border-radius: 12px; background: #ededf0; font-size: 13px; }
+    #keyState.active { background: #d9f7e7; color: #075936; }
+    #keyPanel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #keyPanel th, #keyPanel td { padding: 9px 4px; text-align: left; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
+    #keyPanel td button { background: transparent; color: #a4000f; padding: 6px; white-space: nowrap; }
+    #keyPanel dialog { width: min(410px, 80vw); border: 0; border-radius: 10px; padding: 22px; }
+    #keyPanel dialog::backdrop { background: #15141a66; }
+    #keyPanel label:not([hidden]) { display: block; margin-top: 15px; }
+    #keyPanel input:not([type=checkbox]), #keyPanel select { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid #9797a2; border-radius: 5px; }
+    #keyPanel details { margin-top: 16px; font-size: 13px; }
+    #keyPanel summary { cursor: pointer; }
     button {
       background: #0060df;
       color: #fff;
@@ -227,22 +242,44 @@
   </div>
 </div>
 
-<div class="section">
-  <h2>Client Access Keys</h2>
-  <p>Key mode rejects the shared token and permits only searchMessages and getMessage within Account Access and Tool Access. Revoking the last key keeps access locked.</p>
-  <p>With Listen on all interfaces, key mode accepts only loopback and 192.168.x.x peers. Use HTTPS at your reverse proxy and restrict the HTTP port to that proxy. Forwarded client IP headers are ignored.</p>
-  <button id="keyMode" disabled>Loading…</button>
-  <ul id="clientKeys"></ul>
-  <form id="createKey" hidden autocomplete="off">
-    <p><label>Key name <input name="label" required pattern="[a-zA-Z0-9_.\-]{1,64}" placeholder="orders-client"></label>
-    <label>Account <select name="account" required></select></label></p>
-    <p><label>To addresses (comma-separated; blank allows all mail in this account) <input name="addresses" placeholder="orders@example.test"></label></p>
-    <p>To is sender-controlled, not proof of delivery. Any match reveals the entire message, including other recipients.</p>
-    <label>Expires (optional, local time) <input name="expiry" type="datetime-local"></label>
-    <button>Create key</button>
-  </form>
+<div class="section" id="keyPanel" lang="zh-CN">
+  <h2 class="bar"><span>客户端密钥管理</span><span id="keyState">加载中…</span></h2>
   <p id="keyStatus" role="status"></p>
-  <div id="newKey" hidden><label>Copy now — shown once <input readonly size="66" autocomplete="off"></label> <button>Dismiss</button></div>
+  <table id="keyTable" hidden>
+    <thead><tr><th>名称</th><th>授权邮箱 / 收件人</th><th>有效期</th><th>操作</th></tr></thead>
+    <tbody id="clientKeys"></tbody>
+  </table>
+  <p id="noKeys" class="mode-note" hidden>还没有密钥。请为每个客户端单独创建一把。</p>
+  <div class="bar save-row">
+    <button id="addKey" hidden>＋ 创建密钥</button>
+    <button id="keyMode" disabled>加载中…</button>
+  </div>
+  <details><summary>权限与局域网说明</summary>
+    <p>仅允许搜索和读取邮件，仍受下方 Account Access 和 Tool Access 限制。撤销最后一把密钥不会恢复共享 Token。</p>
+    <p>开启全接口监听后，仅接受本机及 192.168.x.x 的连接。使用 HTTPS 反代时，请限制 HTTP 端口仅允许代理访问。</p>
+  </details>
+  <dialog id="keyDialog" aria-labelledby="keyTitle">
+    <h2 id="keyTitle">创建密钥</h2>
+    <form id="createKey" autocomplete="off">
+      <label>密钥名称<input name="label" required maxlength="64" autofocus placeholder="例如：agent-01"></label>
+      <label>授权邮箱<select name="account" required><option value="">请选择邮箱</option></select></label>
+      <label><input type="checkbox" name="restrictTo"> 仅允许指定收件人（To）</label>
+      <div id="toFields" hidden>
+        <label>收件地址（多个用逗号分隔）<input name="addresses" type="email" multiple required disabled></label>
+        <p class="mode-note">To 由发件人填写，不证明实际投递。任一地址匹配就能读取整封邮件和其他收件人。</p>
+      </div>
+      <label><input type="checkbox" name="expire"> 设置过期时间</label>
+      <label id="expiryFields" hidden>本地时间<input name="expiry" type="datetime-local" required disabled></label>
+      <p id="keyScope" class="mode-note"></p>
+      <p id="keyError" class="warning-note" role="alert"></p>
+      <div class="bar"><button type="button" class="secondary" id="cancelKey">取消</button><button type="submit">创建并复制密钥</button></div>
+    </form>
+    <div id="newKey" hidden>
+      <p id="copyStatus" role="status"></p>
+      <label>密钥只显示一次，请立即保存<input readonly autocomplete="off" spellcheck="false"></label>
+      <div class="bar save-row"><button class="secondary" id="copyKey">复制密钥</button><button id="doneKey">已保存，关闭</button></div>
+    </div>
+  </dialog>
 </div>
 <div class="section">
   <h2>Account Access</h2>

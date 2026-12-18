@@ -6,8 +6,8 @@
 
 1. 在仓库运行 `node scripts/build-xpi.cjs`，生成 `dist/thunderbird-mcp.xpi`（会覆盖仓库内的上游构建产物，不要提交）。此分支移除了上游更新 URL，避免更新后丢失分权。不要在同一个 profile 混装上游版本。
 2. 在独立测试环境的 Thunderbird 加载开发版并重启。测试实例要有独立的临时目录和连接文件，不能与运行中的生产实例共享。仅本机使用时关闭 **Listen on all interfaces**；局域网反代见下文。通过 **Account Access** 保存账号上限；通过 **Tool Access** 允许 `searchMessages` 和 `getMessage`。保存后重新打开设置页。
-3. 在 **Client Access Keys** 点击 **Enable key mode**。默认未开启；开启后旧共享 token 不再有效，即使没有任何 key。禁用该模式会**恢复共享 token 和全局工具权限**，不要用它来撤销 key。
-4. 输入唯一名称（字母、数字、点、下划线、短横线，最多 64 位），选择账号，可填逗号分隔的 To 和本地到期时间。点击 **Create key**，将只显示一次的值存入客户端密钥库，再点 **Dismiss**。不要将明文写进仓库、日志、命令行或聊天。
+3. 在 **客户端密钥管理** 点击 **开启分权模式**。开启后旧共享 token 立即失效。关闭将**恢复共享 token 和全局工具权限**，不要用它来撤销密钥。
+4. 点 **＋ 创建密钥**，输入唯一名称（英文字母、数字、点、下划线、短横线，最多 64 位），选择授权邮箱。默认读取该邮箱全部邮件、永久有效。按需勾选限制 To 或过期时间。点 **创建并复制密钥**，确认复制成功，保存到客户端密钥库，再点 **已保存，关闭**。不要将明文写进仓库、日志、命令行或聊天。
 
 ### 示例模板（全部是假数据）
 
@@ -28,7 +28,7 @@
 1. 保留现有 MCP adapter 和 system prompt。每个客户端启动独立 stdio 进程：命令 `node`，唯一参数为本分支 `mcp-bridge.cjs` 的绝对路径。不要使用上游 npm 包。
 2. 仅向该进程注入 `THUNDERBIRD_MCP_API_KEY`（密钥库提供的 64 位小写 hex）和 `THUNDERBIRD_MCP_CONNECTION_FILE`（本实例 `<TmpD>/thunderbird-mcp/connection.json` 绝对路径，当前用户所有、权限 0600）。本机连接不设置 `THUNDERBIRD_MCP_HOST`、`THUNDERBIRD_MCP_HTTPS` 或 `THUNDERBIRD_MCP_SAVE_ROOT`。不要把所有 key 放进共享的 Pi 环境。连接文件只用于定位端口，不替换客户端 key。
 3. 重启对应 bridge，检查 `tools/list` 至多两项。用 `searchMessages({"query":"","offset":0})`，将返回的 `id` 和 `folderPath` 原样作为 `getMessage` 的 `messageId` 和 `folderPath`。若出现其他工具，停止使用并检查分权开关和 XPI。
-4. 轮换：创建同范围新名称 → 更新一个客户端的密钥并重启 → 验证新 key → 对旧名称点 **Revoke**。泄露时先撤销。旧 key 再发请求应失败；共享 token 仍应为 403。
+4. 轮换：创建同范围新名称 → 更新一个客户端的密钥并重启 → 验证新 key → 对旧名称点 **撤销**。泄露时先撤销。旧 key 再发请求应失败；共享 token 仍应为 403。
 
 ## Nginx HTTPS 反代（0.20.1 起）
 
